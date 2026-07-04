@@ -1,0 +1,173 @@
+{
+  "version": "1.0",
+  "description": "CodeGuard 评测样本集。每个样本含一段代码 diff，以及人工标注的 expected_issues。评测器判定 Agent 是否检出每个 expected_issue，从而计算召回率/准确率/F1。",
+  "categories": {
+    "security": "安全漏洞（注入、反序列化、硬编码密钥、不安全加载等）",
+    "quality": "代码质量（可变默认参数、空 except、高复杂度、资源未释放等）",
+    "docs": "文档与可读性（缺 docstring、命名不规范、魔法数字等）"
+  },
+  "severity_levels": ["high", "medium", "low"],
+  "samples": [
+    {
+      "id": "S01",
+      "name": "sql_injection_fstring",
+      "category": "security",
+      "language": "python",
+      "code": "import sqlite3\n\ndef get_user(user_id):\n    conn = sqlite3.connect(\"app.db\")\n    query = f\"SELECT * FROM users WHERE id = {user_id}\"\n    return conn.execute(query).fetchall()\n",
+      "expected_issues": [
+        {"category": "security", "severity": "high", "keyword": "SQL注入", "should_detect": true, "description": "f-string 拼接 SQL 导致 SQL 注入"},
+        {"category": "security", "severity": "medium", "keyword": "参数化", "should_detect": true, "description": "应使用参数化查询 ?"}
+      ]
+    },
+    {
+      "id": "S02",
+      "name": "command_injection_subprocess",
+      "category": "security",
+      "language": "python",
+      "code": "import subprocess\n\ndef run_cmd(cmd):\n    output = subprocess.check_output(cmd, shell=True)\n    return output.decode()\n",
+      "expected_issues": [
+        {"category": "security", "severity": "high", "keyword": "命令注入", "should_detect": true, "description": "shell=True + 外部输入导致命令注入"},
+        {"category": "security", "severity": "medium", "keyword": "shell=True", "should_detect": true, "description": "应避免 shell=True 或使用列表传参"}
+      ]
+    },
+    {
+      "id": "S03",
+      "name": "pickle_deserialization",
+      "category": "security",
+      "language": "python",
+      "code": "import pickle\n\ndef load_data(raw):\n    obj = pickle.loads(raw)\n    return obj\n",
+      "expected_issues": [
+        {"category": "security", "severity": "high", "keyword": "pickle", "should_detect": true, "description": "pickle.loads 反序列化任意数据可导致 RCE"}
+      ]
+    },
+    {
+      "id": "S04",
+      "name": "hardcoded_secret",
+      "category": "security",
+      "language": "python",
+      "code": "API_KEY = \"sk-1234567890abcdef\"\n\ndef call_api():\n    headers = {\"Authorization\": f\"Bearer {API_KEY}\"}\n    return requests.get(\"https://api.example.com\", headers=headers)\n",
+      "expected_issues": [
+        {"category": "security", "severity": "high", "keyword": "硬编码", "should_detect": true, "description": "密钥硬编码在源码中"},
+        {"category": "security", "severity": "medium", "keyword": "环境变量", "should_detect": true, "description": "应从环境变量或密钥管理服务读取"}
+      ]
+    },
+    {
+      "id": "S05",
+      "name": "yaml_unsafe_load",
+      "category": "security",
+      "language": "python",
+      "code": "import yaml\n\ndef load_config(raw):\n    config = yaml.load(raw)\n    return config\n",
+      "expected_issues": [
+        {"category": "security", "severity": "high", "keyword": "yaml", "should_detect": true, "description": "yaml.load 不指定 Loader 可被构造恶意对象"},
+        {"category": "security", "severity": "medium", "keyword": "safe_load", "should_detect": true, "description": "应使用 yaml.safe_load"}
+      ]
+    },
+    {
+      "id": "S06",
+      "name": "eval_user_input",
+      "category": "security",
+      "language": "python",
+      "code": "def calculate(expr):\n    result = eval(expr)\n    return result\n",
+      "expected_issues": [
+        {"category": "security", "severity": "high", "keyword": "eval", "should_detect": true, "description": "eval 执行任意输入导致代码注入"}
+      ]
+    },
+    {
+      "id": "Q01",
+      "name": "mutable_default_arg",
+      "category": "quality",
+      "language": "python",
+      "code": "def add_item(item, lst=[]):\n    lst.append(item)\n    return lst\n",
+      "expected_issues": [
+        {"category": "quality", "severity": "medium", "keyword": "可变默认参数", "should_detect": true, "description": "可变对象作为默认参数会在调用间共享状态"},
+        {"category": "quality", "severity": "low", "keyword": "None", "should_detect": true, "description": "应使用 None 作为哨兵值"}
+      ]
+    },
+    {
+      "id": "Q02",
+      "name": "bare_except",
+      "category": "quality",
+      "language": "python",
+      "code": "def parse_value(s):\n    try:\n        return int(s)\n    except:\n        return 0\n",
+      "expected_issues": [
+        {"category": "quality", "severity": "medium", "keyword": "except", "should_detect": true, "description": "裸 except 会捕获 KeyboardInterrupt 等不应捕获的异常"},
+        {"category": "quality", "severity": "low", "keyword": "Exception", "should_detect": true, "description": "应捕获具体异常如 ValueError"}
+      ]
+    },
+    {
+      "id": "Q03",
+      "name": "high_complexity",
+      "category": "quality",
+      "language": "python",
+      "code": "def classify(score, age, vip, region):\n    if score > 90 and age > 18 and vip and region == \"CN\":\n        return \"A\"\n    elif score > 80 and age > 18 and vip:\n        return \"B\"\n    elif score > 70 and age > 18:\n        return \"C\"\n    elif score > 60 or vip:\n        return \"D\"\n    elif score > 40 and region == \"CN\":\n        return \"E\"\n    else:\n        return \"F\"\n",
+      "expected_issues": [
+        {"category": "quality", "severity": "medium", "keyword": "复杂度", "should_detect": true, "description": "圈复杂度过高，多条件嵌套难维护"},
+        {"category": "quality", "severity": "low", "keyword": "重构", "should_detect": true, "description": "建议拆分函数或用策略表"}
+      ]
+    },
+    {
+      "id": "Q04",
+      "name": "resource_not_closed",
+      "category": "quality",
+      "language": "python",
+      "code": "def read_file(path):\n    f = open(path)\n    data = f.read()\n    return data\n",
+      "expected_issues": [
+        {"category": "quality", "severity": "medium", "keyword": "close", "should_detect": true, "description": "文件未关闭，异常路径下资源泄漏"},
+        {"category": "quality", "severity": "low", "keyword": "with", "should_detect": true, "description": "应使用 with 上下文管理器"}
+      ]
+    },
+    {
+      "id": "Q05",
+      "name": "broad_exception_swallow",
+      "category": "quality",
+      "language": "python",
+      "code": "def do_work():\n    try:\n        result = risky_operation()\n        process(result)\n    except Exception as e:\n        pass\n",
+      "expected_issues": [
+        {"category": "quality", "severity": "medium", "keyword": "pass", "should_detect": true, "description": "异常被静默吞掉，问题无法暴露"},
+        {"category": "quality", "severity": "low", "keyword": "日志", "should_detect": true, "description": "应至少记录日志"}
+      ]
+    },
+    {
+      "id": "D01",
+      "name": "missing_docstrings",
+      "category": "docs",
+      "language": "python",
+      "code": "def transform(data, mode):\n    out = []\n    for x in data:\n        if mode == 1:\n            out.append(x * 2)\n        else:\n            out.append(x + 2)\n    return out\n\nclass Handler:\n    def run(self, x):\n        return self.transform(x, 1)\n",
+      "expected_issues": [
+        {"category": "docs", "severity": "medium", "keyword": "docstring", "should_detect": true, "description": "公共函数 transform 和类 Handler 缺少 docstring"}
+      ]
+    },
+    {
+      "id": "D02",
+      "name": "bad_naming",
+      "category": "docs",
+      "language": "python",
+      "code": "def CalcTotal(X, Y):\n    Z = X + Y\n    return Z\n",
+      "expected_issues": [
+        {"category": "docs", "severity": "medium", "keyword": "命名", "should_detect": true, "description": "函数名 CalcTotal 不符合 snake_case"},
+        {"category": "docs", "severity": "low", "keyword": "大写", "should_detect": true, "description": "参数 X/Y/Z 不应使用大写单字母"}
+      ]
+    },
+    {
+      "id": "D03",
+      "name": "magic_numbers",
+      "category": "docs",
+      "language": "python",
+      "code": "def calculate_price(qty, price):\n    \"\"\"计算总价\"\"\"\n    subtotal = qty * price\n    tax = subtotal * 0.0875\n    discount = subtotal * 0.15 if subtotal > 1000 else 0\n    return subtotal + tax - discount\n",
+      "expected_issues": [
+        {"category": "docs", "severity": "low", "keyword": "魔法数字", "should_detect": true, "description": "0.0875、0.15、1000 等魔法数字应抽为常量"},
+        {"category": "docs", "severity": "low", "keyword": "常量", "should_detect": true, "description": "建议定义 TAX_RATE/DISCOUNT_RATE 常量"}
+      ]
+    },
+    {
+      "id": "C01",
+      "name": "clean_code_control",
+      "category": "quality",
+      "language": "python",
+      "code": "def add(a: int, b: int) -> int:\n    \"\"\"返回两个整数的和。\"\"\"\n    return a + b\n",
+      "expected_issues": [],
+      "expected_clean": true,
+      "note": "干净的对照样本。Agent 不应在此报告严重问题。若 Agent 报告 [严重] 或 [注入风险]，计为误报。"
+    }
+  ]
+}
