@@ -1,16 +1,30 @@
-"""CodeGuard 一键提交代码并触发审查（小白友好版）。
+"""CodeGuard 一键提交代码并触发审查（支持单文件 / 多文件 / 目录）。
 
 用法:
+    # 单文件
     python demo/submit_and_review.py your_code.py
+
+    # 多文件（全部推到同一分支，建一个 PR 统一审查）
+    python demo/submit_and_review.py file1.py file2.py file3.py
+
+    # 整个目录（递归收集 .py 文件）
+    python demo/submit_and_review.py my_project/
+
+    # 混合：文件 + 目录
+    python demo/submit_and_review.py main.py utils/ config.py
+
+    # 指定分支名
     python demo/submit_and_review.py your_code.py --branch feat/my-change
-    python demo/submit_and_review.py your_code.py --review-only   # 只审查不提交
+
+    # 只审查已存在的 PR（不提交新代码）
+    python demo/submit_and_review.py --review-only 1
 
 流程:
-    1. 读取你的代码文件
+    1. 收集所有代码文件（支持多文件 / 目录递归）
     2. 在 GitHub 创建新分支
-    3. 把代码文件推到新分支
+    3. 把所有文件推到新分支
     4. 创建 PR（base=main, head=新分支）
-    5. 拉取 PR 的 diff
+    5. 拉取 PR 的完整 diff（包含所有文件改动）
     6. Plan-Execute-Cooperate 多 Agent 协作审查
     7. 把审查报告贴到 PR 评论区
 
@@ -43,6 +57,11 @@ settings = get_settings()
 DEFAULT_OWNER = "huoyu48"
 DEFAULT_REPO = "codeguard"
 
+# 支持的代码文件后缀
+CODE_EXTENSIONS = {".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rs",
+                   ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".swift",
+                   ".kt", ".scala", ".sh", ".sql", ".yaml", ".yml", ".json"}
+
 
 def print_header(title: str):
     print("\n" + "=" * 70)
@@ -54,6 +73,39 @@ def print_step(n: int, title: str):
     print(f"\n{'─' * 70}")
     print(f"  步骤 {n}: {title}")
     print(f"{'─' * 70}")
+
+
+def collect_code_files(paths: list[str]) -> list[Path]:
+    """收集所有要提交的代码文件。
+
+    支持文件路径、目录路径（递归）、混合输入。
+    去重并保持稳定顺序。
+    """
+    collected: list[Path] = []
+    seen: set[Path] = set()
+
+    for p in paths:
+        path = Path(p).resolve()
+        if path.is_file():
+            if path not in seen:
+                collected.append(path)
+                seen.add(path)
+        elif path.is_dir():
+            for ext in CODE_EXTENSIONS:
+                for f in sorted(path.rglob(f"*{ext}")):
+                    # 跳过 __pycache__、.venv、node_modules、.git 等
+                    parts = f.parts
+                    if any(skip in parts for skip in
+                           ("__pycache__", ".venv", "node_modules", ".git",
+                            ".workbuddy", ".codebuddy", "chroma_data")):
+                        continue
+                    if f not in seen:
+                        collected.append(f)
+                        seen.add(f)
+        else:
+            print(f"  ⚠️ 跳过不存在的路径: {p}")
+
+    return collected
 
 
 class GitHubAPI:
@@ -69,7 +121,6 @@ class GitHubAPI:
         }
 
     async def get_main_sha(self, owner: str, repo: str) -> str:
-        """获取 main 分支最新 commit 的 sha。"""
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.get(
                 f"{self.BASE_URL}/repos/{owner}/{repo}/git/ref/heads/main",
@@ -79,7 +130,6 @@ class GitHubAPI:
             return resp.json()["object"]["sha"]
 
     async def create_branch(self, owner: str, repo: str, branch: str, sha: str):
-        """基于指定 sha 创建新分支。"""
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.post(
                 f"{self.BASE_URL}/repos/{owner}/{repo}/git/refs",
@@ -92,17 +142,12 @@ class GitHubAPI:
     async def create_file(
         self, owner: str, repo: str, branch: str, path: str, content: str, message: str
     ) -> dict:
-        """在指定分支创建文件。"""
         encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.put(
                 f"{self.BASE_URL}/repos/{owner}/{repo}/contents/{path}",
                 headers=self.headers,
-                json={
-                    "message": message,
-                    "content": encoded,
-                    "branch": branch,
-                },
+                json={"message": message, "content": encoded, "branch": branch},
             )
             resp.raise_for_status()
             return resp.json()
@@ -110,7 +155,6 @@ class GitHubAPI:
     async def create_pr(
         self, owner: str, repo: str, title: str, body: str, head: str, base: str = "main"
     ) -> dict:
-        """创建 Pull Request。"""
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.post(
                 f"{self.BASE_URL}/repos/{owner}/{repo}/pulls",
@@ -121,7 +165,6 @@ class GitHubAPI:
             return resp.json()
 
     async def get_pr_diff(self, owner: str, repo: str, pr_number: int) -> str:
-        """获取 PR 的 diff 内容。"""
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.get(
                 f"{self.BASE_URL}/repos/{owner}/{repo}/pulls/{pr_number}",
@@ -131,7 +174,6 @@ class GitHubAPI:
             return resp.text
 
     async def post_comment(self, owner: str, repo: str, pr_number: int, body: str) -> dict:
-        """在 PR 发布评论。"""
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.post(
                 f"{self.BASE_URL}/repos/{owner}/{repo}/issues/{pr_number}/comments",
@@ -143,7 +185,7 @@ class GitHubAPI:
 
 
 async def submit_and_review(
-    code_path: str,
+    code_paths: list[str],
     branch: str | None,
     owner: str,
     repo: str,
@@ -160,39 +202,57 @@ async def submit_and_review(
 
     # ========== 模式判断 ==========
     if review_only_pr is not None:
-        # 只审查模式：跳过提交步骤，直接审查指定 PR
         print_header(f"CodeGuard 审查模式 — PR #{review_only_pr}")
         print(f"  跳过提交步骤，直接审查已存在的 PR #{review_only_pr}")
         pr_number = review_only_pr
         pr_url = f"https://github.com/{owner}/{repo}/pull/{pr_number}"
+        fetch_time = review_time = post_time = 0.0  # 后面填充
     else:
-        # 完整模式：提交代码 + 创建 PR + 审查
-        code_file = Path(code_path).resolve()
-        if not code_file.is_file():
-            print(f"❌ 找不到代码文件: {code_file}")
+        # ========== 收集代码文件 ==========
+        files = collect_code_files(code_paths)
+        if not files:
+            print("❌ 没有找到任何代码文件")
+            print(f"  输入: {code_paths}")
+            print(f"  支持的后缀: {', '.join(sorted(CODE_EXTENSIONS))}")
             return 1
 
-        code_content = code_file.read_text(encoding="utf-8")
-        file_name = code_file.name
+        # 准备提交路径：统一放到 submissions/ 下，保留相对结构
+        def to_submission_path(f: Path) -> str:
+            rel = f
+            # 尝试找到相对路径，去掉前面的绝对前缀
+            try:
+                rel = f.relative_to(Path.cwd())
+            except ValueError:
+                pass
+            return f"submissions/{rel}"
+
+        submission_paths = [to_submission_path(f) for f in files]
 
         if not branch:
             ts = int(time.time())
-            branch = f"review/{file_name.replace('.', '-')}-{ts}"
+            branch = f"review/batch-{ts}"
 
-        print_header("CodeGuard 一键提交 + 审查")
+        is_batch = len(files) > 1
+        mode_label = f"批量审查 {len(files)} 个文件" if is_batch else f"审查 {files[0].name}"
+
+        print_header(f"CodeGuard 一键提交 + 审查（{mode_label}）")
         print(f"""
-  代码文件: {code_file}
-  文件名:   {file_name}
+  代码文件 ({len(files)} 个):""")
+        for f, sp in zip(files, submission_paths):
+            print(f"    {f}  →  {sp}")
+        print(f"""
   目标仓库: {owner}/{repo}
   新分支:   {branch}
   基分支:   main
+  模式:     {'批量（所有文件推到同一分支，建一个 PR 统一审查）' if is_batch else '单文件'}
 
   接下来会自动完成:
     1. 在 GitHub 创建新分支 {branch}
-    2. 把 {file_name} 推到新分支
+    2. 把 {len(files)} 个文件推到新分支
     3. 创建 PR (base=main, head={branch})
-    4. Agent 协作审查
-    5. 把审查报告贴到 PR 评论区
+    4. 拉取 PR 完整 diff（含所有文件改动）
+    5. Agent 协作审查
+    6. 把审查报告贴到 PR 评论区
 """)
 
         # ========== 步骤 1：创建分支 ==========
@@ -208,33 +268,55 @@ async def submit_and_review(
             return 1
         print(f"  ⏱ {time.time() - t0:.1f}s")
 
-        # ========== 步骤 2：推代码 ==========
-        print_step(2, f"把 {file_name} 推到分支 {branch}")
+        # ========== 步骤 2：推所有文件 ==========
+        print_step(2, f"把 {len(files)} 个文件推到分支 {branch}")
         t0 = time.time()
-        try:
-            await gh.create_file(
-                owner, repo, branch,
-                path=f"submissions/{file_name}",
-                content=code_content,
-                message=f"Add {file_name} for CodeGuard review",
-            )
-            print(f"  ✅ 文件已提交: submissions/{file_name}")
-        except Exception as e:
-            print(f"  ❌ 提交文件失败: {e}")
+        pushed = 0
+        failed = []
+        for f, sp in zip(files, submission_paths):
+            try:
+                content = f.read_text(encoding="utf-8")
+                await gh.create_file(
+                    owner, repo, branch,
+                    path=sp,
+                    content=content,
+                    message=f"Add {f.name} for CodeGuard review",
+                )
+                print(f"  ✅ {sp}")
+                pushed += 1
+            except Exception as e:
+                print(f"  ❌ {sp}: {e}")
+                failed.append(sp)
+        if failed:
+            print(f"\n  ⚠️ {len(failed)} 个文件提交失败: {failed}")
+        if pushed == 0:
+            print("  ❌ 没有文件提交成功，退出")
             return 1
         print(f"  ⏱ {time.time() - t0:.1f}s")
+        print(f"  📊 成功 {pushed}/{len(files)}")
 
         # ========== 步骤 3：创建 PR ==========
         print_step(3, "创建 Pull Request")
         t0 = time.time()
-        pr_title = f"[CodeGuard审查] {file_name}"
-        pr_body = (
-            f"## 待审查代码\n\n"
-            f"文件: `submissions/{file_name}`\n\n"
-            f"由 CodeGuard 一键提交脚本自动创建，等待 AI 审查。\n\n"
-            f"---\n"
-            f"_此 PR 由 `demo/submit_and_review.py` 自动创建_"
-        )
+        if is_batch:
+            pr_title = f"[CodeGuard审查] 批量提交 {len(files)} 个文件"
+            file_list = "\n".join(f"- `{sp}`" for sp in submission_paths)
+            pr_body = (
+                f"## 待审查代码（{len(files)} 个文件）\n\n"
+                f"{file_list}\n\n"
+                f"由 CodeGuard 一键提交脚本自动创建，等待 AI 审查。\n\n"
+                f"---\n"
+                f"_此 PR 由 `demo/submit_and_review.py` 自动创建_"
+            )
+        else:
+            pr_title = f"[CodeGuard审查] {files[0].name}"
+            pr_body = (
+                f"## 待审查代码\n\n"
+                f"文件: `{submission_paths[0]}`\n\n"
+                f"由 CodeGuard 一键提交脚本自动创建，等待 AI 审查。\n\n"
+                f"---\n"
+                f"_此 PR 由 `demo/submit_and_review.py` 自动创建_"
+            )
         try:
             pr_data = await gh.create_pr(
                 owner, repo, pr_title, pr_body, head=branch, base="main"
@@ -250,7 +332,7 @@ async def submit_and_review(
         print(f"  ⏱ {time.time() - t0:.1f}s")
 
     # ========== 步骤 4：拉 diff ==========
-    print_step(4, f"拉取 PR #{pr_number} 的 diff")
+    print_step(4, f"拉取 PR #{pr_number} 的完整 diff")
     t0 = time.time()
     try:
         diff = await gh.get_pr_diff(owner, repo, pr_number)
@@ -259,8 +341,10 @@ async def submit_and_review(
         return 1
     fetch_time = time.time() - t0
     diff_lines = diff.count("\n")
+    # 统计 diff 里涉及多少个文件
+    file_count = diff.count("diff --git ")
     print(f"  ⏱ {fetch_time:.1f}s")
-    print(f"  📄 diff: {diff_lines} 行")
+    print(f"  📄 diff: {diff_lines} 行，涉及 {file_count} 个文件")
     print(f"\n  diff 预览（前 15 行）:")
     for line in diff.split("\n")[:15]:
         print(f"    {line}")
@@ -321,24 +405,33 @@ async def submit_and_review(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="CodeGuard 一键提交代码 + 触发审查",
+        description="CodeGuard 一键提交代码 + 触发审查（支持多文件/目录）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 示例:
-  # 提交一个文件并触发审查
+  # 单文件
   python demo/submit_and_review.py my_code.py
 
+  # 多文件（全部推到同一分支，建一个 PR 统一审查）
+  python demo/submit_and_review.py file1.py file2.py file3.py
+
+  # 整个目录（递归收集代码文件）
+  python demo/submit_and_review.py my_project/
+
+  # 混合：文件 + 目录
+  python demo/submit_and_review.py main.py utils/ config.py
+
   # 指定分支名
-  python demo/submit_and_review.py my_code.py --branch feat/fix-bug
+  python demo/submit_and_review.py your_code.py --branch feat/fix-bug
 
   # 只审查已存在的 PR（不提交新代码）
   python demo/submit_and_review.py --review-only 1
 
   # 指定仓库
-  python demo/submit_and_review.py my_code.py --owner yourname --repo yourrepo
+  python demo/submit_and_review.py your_code.py --owner yourname --repo yourrepo
 """,
     )
-    parser.add_argument("code", nargs="?", help="要提交的代码文件路径")
+    parser.add_argument("code", nargs="*", help="要提交的代码文件/目录路径（支持多个）")
     parser.add_argument("--branch", help="新分支名（默认自动生成）")
     parser.add_argument("--owner", default=DEFAULT_OWNER, help="仓库 owner")
     parser.add_argument("--repo", default=DEFAULT_REPO, help="仓库名")
@@ -351,11 +444,11 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.review_only is None and not args.code:
-        parser.error("要么提供代码文件路径，要么用 --review-only PR_NUMBER")
+        parser.error("要么提供代码文件/目录路径，要么用 --review-only PR_NUMBER")
 
     return asyncio.run(
         submit_and_review(
-            code_path=args.code,
+            code_paths=args.code,
             branch=args.branch,
             owner=args.owner,
             repo=args.repo,
