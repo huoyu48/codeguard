@@ -38,7 +38,22 @@ python eval/run_eval.py --limit 3
 
 # 6. 只评测安全 Agent
 python eval/run_eval.py --agents security
+
+# 7. 协作模式（Plan-Execute-Cooperate：Planner + 三专家 ReAct + Coordinator）
+python eval/run_eval.py --mode coop
 ```
+
+## 两种评测模式
+
+| 模式 | 命令 | 架构 | 输出文件 |
+|---|---|---|---|
+| **solo**（默认） | `--mode solo` | 三个独立 Agent 各出报告 | `metrics.json` / `report.md` |
+| **coop** | `--mode coop` | Plan-Execute-Cooperate 协作流水线 | `metrics_coop.json` / `report_coop.md` |
+
+coop 模式评测 Plan-Execute-Cooperate 架构：Planner 规划 → 三专家 ReAct 并行 → Coordinator 汇总兜底。
+输出一份汇总报告，按整体召回率评测（不再分 agent 拆分）。
+
+对比 `metrics.json` 和 `metrics_coop.json` 可验证协作架构的改进效果。
 
 ## 评测方法学
 

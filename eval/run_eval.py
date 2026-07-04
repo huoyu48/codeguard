@@ -13,6 +13,9 @@
     # 指定单个 agent（可选: code / security / docs / all）
     python eval/run_eval.py --agents security
 
+    # 协作模式（Plan-Execute-Cooperate：Planner + 三专家 ReAct + Coordinator）
+    python eval/run_eval.py --mode coop
+
 评测流程:
     1. 加载 eval/samples/dataset.json
     2. 对每个样本，调用指定的 Agent 生成报告
@@ -56,6 +59,13 @@ def run_agents(code: str, agents: set[str]) -> dict[str, str]:
         from app.agent.doc_reviewer import review_docs
         reports["docs"] = review_docs(code)
     return reports
+
+
+def run_coop(code: str) -> dict[str, str]:
+    """协作模式：Plan-Execute-Cooperate 流水线，返回 {coordinator: 最终报告}。"""
+    from app.agent.pipeline import run_collaboration_review
+    report = run_collaboration_review(code)
+    return {"coordinator": report}
 
 
 # ---------- 指标计算 ----------
@@ -240,6 +250,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="不调 LLM，只验证样本集和流程")
     parser.add_argument("--limit", type=int, default=0, help="只跑前 N 个样本（0=全部）")
     parser.add_argument("--agents", default="all", help="指定 agent: code/security/docs/all")
+    parser.add_argument("--mode", default="solo", choices=["solo", "coop"], help="solo=三独立Agent / coop=Plan-Execute-Cooperate协作")
     args = parser.parse_args()
 
     # 加载样本
@@ -249,17 +260,23 @@ def main() -> int:
     if args.limit > 0:
         samples = samples[: args.limit]
 
-    # 解析 agents
-    if args.agents == "all":
-        agents = {"code", "security", "docs"}
+    # 解析模式
+    is_coop = args.mode == "coop"
+    if is_coop:
+        agents = {"coordinator"}
+        mode_label = "coop (Plan-Execute-Cooperate)"
     else:
-        agents = set(args.agents.split(","))
-        valid = {"code", "security", "docs"}
-        if not agents.issubset(valid):
-            print(f"无效 agent: {agents - valid}，可选: {valid}")
-            return 1
+        mode_label = "solo"
+        if args.agents == "all":
+            agents = {"code", "security", "docs"}
+        else:
+            agents = set(args.agents.split(","))
+            valid = {"code", "security", "docs"}
+            if not agents.issubset(valid):
+                print(f"无效 agent: {agents - valid}，可选: {valid}")
+                return 1
 
-    print(f"[eval] 样本数: {len(samples)} | agents: {sorted(agents)} | dry-run: {args.dry_run}")
+    print(f"[eval] 样本数: {len(samples)} | mode: {mode_label} | dry-run: {args.dry_run}")
 
     if args.dry_run:
         print("\n[eval] DRY-RUN 模式：只验证样本集，不调用 LLM。")
@@ -293,7 +310,7 @@ def main() -> int:
         # 1. 调 Agent（计时）
         t0 = time.time()
         try:
-            reports = run_agents(code, agents)
+            reports = run_coop(code) if is_coop else run_agents(code, agents)
         except Exception as e:  # noqa: BLE001
             print(f"[eval]   ❌ Agent 调用失败: {e}")
             continue
@@ -360,16 +377,19 @@ def main() -> int:
 
     # 4. 输出
     metrics_path = RESULTS_DIR / "metrics.json"
+    # 输出（coop 模式用独立文件名，便于和 solo 对比）
+    suffix = "_coop" if is_coop else ""
+    metrics_path = RESULTS_DIR / f"metrics{suffix}.json"
     with open(metrics_path, "w", encoding="utf-8") as f:
         json.dump(metrics, f, ensure_ascii=False, indent=2)
 
     # 保存逐样本原始报告 + 判定（便于 debug 和面试展示）
-    detail_path = RESULTS_DIR / "details.json"
+    detail_path = RESULTS_DIR / f"details{suffix}.json"
     with open(detail_path, "w", encoding="utf-8") as f:
         json.dump(sample_results, f, ensure_ascii=False, indent=2)
 
     report_md = generate_report_md(metrics, sample_results, agents, total_elapsed)
-    report_path = RESULTS_DIR / "report.md"
+    report_path = RESULTS_DIR / f"report{suffix}.md"
     with open(report_path, "w", encoding="utf-8") as f:
         f.write(report_md)
 
