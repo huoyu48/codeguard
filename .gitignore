@@ -19,3 +19,6 @@ node_modules/
 
 # 评测隔离 venv
 .venv-eval/
+.venv-prod/
+.conda-pkgs/
+.conda-envs/
