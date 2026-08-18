@@ -5,6 +5,8 @@ from pydantic import BaseModel
 from app.agent.code_reviewer import review_code
 from app.agent.security_scanner import scan_security
 from app.agent.doc_reviewer import review_docs
+from app.agent.reporting import parse_markdown_report
+from app.models.schemas import ReviewIssue
 from concurrent.futures import ThreadPoolExecutor
 
 router = APIRouter()
@@ -19,6 +21,7 @@ class ReviewOutput(BaseModel):
     code_review: str
     security_review: str
     doc_review: str
+    issues: list[ReviewIssue]
     issues_found: int
     duration: float
 
@@ -39,13 +42,14 @@ async def review_endpoint(input: ReviewInput):
     doc_review = f_doc.result()
 
     full = code_review + security_review + doc_review
-    issues = full.count("[严重]") + full.count("[建议]") + full.count("[注入风险]")
+    structured = parse_markdown_report(full)
 
     return ReviewOutput(
         review_id=review_id,
         code_review=code_review,
         security_review=security_review,
         doc_review=doc_review,
-        issues_found=issues,
+        issues=structured.issues,
+        issues_found=len(structured.issues),
         duration=round(time.time() - start, 1),
     )

@@ -34,8 +34,8 @@ class ReviewService:
             context=context,
         )
 
-        # 4. 发布评论到 GitHub PR
-        await self.github.post_review_comment(
+        # 4. 更新该 PR 唯一的 CodeGuard 评论。任务重试不会刷出重复评论。
+        await self.github.upsert_review_comment(
             owner=request.repo_owner,
             repo=request.repo_name,
             pr_number=request.pr_number,

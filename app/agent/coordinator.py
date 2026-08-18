@@ -9,6 +9,8 @@
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, SystemMessage
 from app.config import get_settings
+from app.agent.reporting import parse_structured_report, render_markdown_report
+from app.models.schemas import StructuredReviewReport
 
 settings = get_settings()
 
@@ -29,36 +31,44 @@ COORDINATOR_PROMPT = """你是代码审查的协调者（Coordinator）。三个
    - 资源未释放、异常吞没等横跨质量与安全的问题
 3. **冲突仲裁**：如果专家意见冲突，给出最终判断
 
-你的输出是最终交付给开发者的审查报告。
+你的输出必须是一个 JSON 对象，不要输出 Markdown，不要用 ``` 包裹。
 
-报告格式：
-## CodeGuard 审查报告
+JSON Schema：
+{
+  "summary": "一段审查总结",
+  "issues": [
+    {
+      "severity": "critical|high|medium|low|info",
+      "category": "security|quality|docs|other",
+      "title": "简短问题标题",
+      "description": "具体问题描述",
+      "file_path": "可选文件路径，没有则为 null",
+      "line": 可选行号，没有则为 null,
+      "evidence": "触发问题的代码片段或证据",
+      "fix": "具体修复建议"
+    }
+  ],
+  "highlights": ["做得好的地方"],
+  "coverage": ["quality", "security", "docs"]
+}
 
-### 严重问题（如有）
-- [严重] 问题 + 修复建议
-
-### 一般问题
-- [建议] 问题 + 修复建议
-
-### 亮点
-（做得好的地方）
-
-### 审查统计
-- 严重：X 个 | 建议：Y 个 | 覆盖：质量/安全/文档
-
----
-*由 Plan-Execute-Cooperate 多 Agent 架构生成*
+要求：
+- issues 必须去重
+- 高危安全问题使用 high 或 critical
+- 普通代码质量/文档问题使用 medium 或 low
+- evidence 尽量填写具体代码片段
+- fix 必须可执行，不要只写“建议优化”
 """
 
 
-def coordinate(
+def coordinate_structured(
     diff_content: str,
     code_report: str,
     security_report: str,
     doc_report: str,
     plan: str = "",
-) -> str:
-    """汇总三份专家报告，生成最终审查报告。
+) -> StructuredReviewReport:
+    """汇总三份专家报告，生成结构化审查报告。
 
     Args:
         diff_content: 原始代码变更
@@ -68,7 +78,7 @@ def coordinate(
         plan: Planner 生成的审查计划（可选，增强上下文）
 
     Returns:
-        最终汇总审查报告
+        结构化审查报告
     """
     plan_section = f"\n\n## 审查计划（Planner 生成）\n{plan}" if plan else ""
     messages = [
@@ -99,4 +109,22 @@ def coordinate(
 请汇总并补漏，生成最终报告。"""),
     ]
     response = coordinator_llm.invoke(messages)
-    return response.content
+    return parse_structured_report(response.content)
+
+
+def coordinate(
+    diff_content: str,
+    code_report: str,
+    security_report: str,
+    doc_report: str,
+    plan: str = "",
+) -> str:
+    """汇总三份专家报告，生成最终 Markdown 审查报告。"""
+    report = coordinate_structured(
+        diff_content=diff_content,
+        code_report=code_report,
+        security_report=security_report,
+        doc_report=doc_report,
+        plan=plan,
+    )
+    return render_markdown_report(report)

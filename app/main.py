@@ -1,4 +1,7 @@
 """CodeGuard - AI 代码审查自动化平台"""
+from dotenv import load_dotenv
+load_dotenv()  # ⚠️ 必须在所有 app 模块 import 之前执行，否则 .env 里的值读不到
+
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,9 +9,7 @@ from fastapi.responses import FileResponse
 from app.config import get_settings
 from app.api.webhook import router as webhook_router
 from app.api.review import router as review_router
-from dotenv import load_dotenv
 
-load_dotenv()
 settings = get_settings()
 
 app = FastAPI(

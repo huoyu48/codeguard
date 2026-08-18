@@ -7,6 +7,9 @@
     python demo/run_demo.py              # 完整协作流程演示
     python demo/run_demo.py --solo       # 对比 solo 模式
     python demo/run_demo.py --step       # 逐步演示（每步暂停按回车继续）
+    python demo/run_demo.py --post-to-github --pr 2
+                                        # 跑完流程后直接把报告贴到 GitHub PR 评论
+                                        # 不需要启动 FastAPI/Celery/Redis/ngrok/Webhook
 
 面试演示建议：
     1. 先讲架构图（docs/改进记录-协作架构.md 里的图）
@@ -140,6 +143,8 @@ def run_coop_demo(code: str, step_mode: bool = False) -> str:
     print(f"    Coordinator: {coord_time:.1f}s")
     print(f"{'─' * 70}")
 
+    global _last_report
+    _last_report = final_report
     return final_report
 
 
@@ -193,11 +198,50 @@ def show_eval_comparison():
 """)
 
 
+def post_to_github(report: str, pr_number: int, owner: str = "huoyu48", repo: str = "codeguard") -> bool:
+    """直接调 GitHub API 把报告贴到 PR 评论，不走 Webhook 链路。
+
+    用于面试演示：不需要启动 FastAPI/Celery/Redis/ngrok/Webhook，
+    只要 .env 里有 GITHUB_TOKEN 就能贴评论。
+    """
+    import asyncio
+    from app.services.github import GitHubService
+
+    if not settings.github_token:
+        print("⚠️ 未配置 GITHUB_TOKEN，无法贴评论")
+        return False
+
+    print(f"\n{'─' * 70}")
+    print(f"  ▶ 回写到 GitHub PR #{pr_number} ({owner}/{repo})")
+    print(f"{'─' * 70}")
+
+    async def _post():
+        gh = GitHubService(settings.github_token)
+        result = await gh.post_review_comment(
+            owner=owner, repo=repo, pr_number=pr_number, body=report,
+        )
+        return result
+
+    try:
+        result = asyncio.run(_post())
+        comment_url = result.get("html_url", "")
+        print(f"\n  ✅ 评论已发布！")
+        print(f"  🔗 {comment_url}")
+        return True
+    except Exception as e:
+        print(f"\n  ❌ 发布失败: {e}")
+        return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="CodeGuard 面试演示")
     parser.add_argument("--solo", action="store_true", help="只跑 solo 模式对比")
     parser.add_argument("--step", action="store_true", help="逐步演示（每步暂停）")
     parser.add_argument("--eval", action="store_true", help="只展示评测对比数据")
+    parser.add_argument("--post-to-github", action="store_true", help="跑完后把报告贴到 GitHub PR 评论（不需要启动服务）")
+    parser.add_argument("--pr", type=int, default=0, help="目标 PR 编号（配合 --post-to-github）")
+    parser.add_argument("--owner", default="huoyu48", help="仓库 owner")
+    parser.add_argument("--repo", default="codeguard", help="仓库名")
     args = parser.parse_args()
 
     if not settings.deepseek_api_key:
@@ -216,11 +260,26 @@ def main() -> int:
 
     run_coop_demo(code, step_mode=args.step)
 
-    if not args.step:
+    # 如果要贴到 GitHub
+    if args.post_to_github:
+        if not args.pr:
+            print("\n⚠️ --post-to-github 需要配合 --pr <PR编号> 使用")
+            return 1
+        # 重新跑一次拿到完整报告（run_coop_demo 已经打印过但没返回）
+        # 这里直接复用刚才的逻辑
+        ok = post_to_github(_last_report, args.pr, args.owner, args.repo)
+        if not ok:
+            return 1
+
+    if not args.step and not args.post_to_github:
         print("\n")
         show_eval_comparison()
 
     return 0
+
+
+# 模块级变量存最后一次跑的报告，便于 --post-to-github 复用
+_last_report = ""
 
 
 if __name__ == "__main__":

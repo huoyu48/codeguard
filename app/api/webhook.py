@@ -1,12 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from app.middleware.webhook_auth import verify_webhook_signature
 from app.models.schemas import WebhookPayload
+from app.services.idempotency import ReviewIdempotencyStore
 from app.tasks.review_task import process_review
 
 router = APIRouter()
+delivery_store = ReviewIdempotencyStore()
 
 @router.post("/api/webhook", status_code=202)
-async def receive_webhook(body: bytes = Depends(verify_webhook_signature)):
+async def receive_webhook(
+    body: bytes = Depends(verify_webhook_signature),
+    x_github_delivery: str | None = Header(default=None),
+):
     """接收 GitHub Webhook 请求，并将其发送到 Celery 任务队列进行处理"""
     import json
     payload = WebhookPayload(**json.loads(body))
@@ -15,10 +20,20 @@ async def receive_webhook(body: bytes = Depends(verify_webhook_signature)):
         return {"message": f"Ignored action: {payload.action}"}
     if not payload.pull_request:
         raise HTTPException(400, "No pull request data found in the payload")
+    if not x_github_delivery:
+        raise HTTPException(400, "Missing X-GitHub-Delivery header")
+    if not delivery_store.claim_delivery(x_github_delivery):
+        return {"message": "Duplicate delivery ignored", "pr": payload.number}
+
     # 将任务发送到 Celery 队列
-    process_review.delay(
-        repo_owner=payload.repository["owner"]["login"],
-        repo_name=payload.repository["name"],
-        pr_number=payload.pull_request["number"],
-    )
+    try:
+        process_review.delay(
+            repo_owner=payload.repository["owner"]["login"],
+            repo_name=payload.repository["name"],
+            pr_number=payload.pull_request["number"],
+        )
+    except Exception:
+        # 队列暂不可用时不吞掉 delivery；释放后 GitHub 重试可再次入队。
+        delivery_store.release_delivery(x_github_delivery)
+        raise
     return {"message": "Review task queued", "pr": payload.number}
