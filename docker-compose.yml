@@ -2,6 +2,7 @@ services:
   # ---------- 基础设施 ----------
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
       - "6379:6379"
     healthcheck:
@@ -12,6 +13,7 @@ services:
 
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: codeguard
       POSTGRES_PASSWORD: codeguard
@@ -29,6 +31,7 @@ services:
   # ---------- 应用服务 ----------
   api:
     build: .
+    restart: unless-stopped
     ports:
       - "8000:8000"
     env_file: .env
@@ -43,6 +46,7 @@ services:
 
   worker:
     build: .
+    restart: unless-stopped
     command: celery -A app.tasks.celery_app worker --loglevel=info --concurrency=4
     env_file: .env
     environment:
@@ -57,12 +61,22 @@ services:
   # ---------- 监控 ----------
   grafana:
     image: grafana/grafana:latest
+    restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
       GF_SECURITY_ADMIN_PASSWORD: admin
     volumes:
       - grafana_data:/var/lib/grafana
+
+  # 临时公网入口：每次容器重启都会生成新的 trycloudflare.com 地址。
+  # scripts/start_pr_review.sh 会自动读取该地址并同步到 GitHub Webhook。
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://api:8000
+    depends_on:
+      - api
 
 volumes:
   pgdata:

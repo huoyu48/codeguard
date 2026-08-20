@@ -1,0 +1,52 @@
+{
+  "total_should_detect": 25,
+  "total_detected": 25,
+  "total_missed": 0,
+  "recall": 1.0,
+  "false_positive_rate": 0.0,
+  "specificity": 1.0,
+  "f1_proxy": 1.0,
+  "per_agent_recall": {
+    "coordinator": {
+      "recall": 1.0,
+      "tp": 25,
+      "fn": 0
+    }
+  },
+  "per_category_recall": {
+    "security": {
+      "tp": 10,
+      "fn": 0,
+      "recall": 1.0
+    },
+    "quality": {
+      "tp": 10,
+      "fn": 0,
+      "recall": 1.0
+    },
+    "docs": {
+      "tp": 5,
+      "fn": 0,
+      "recall": 1.0
+    }
+  },
+  "per_severity_recall": {
+    "high": {
+      "tp": 6,
+      "fn": 0,
+      "recall": 1.0
+    },
+    "medium": {
+      "tp": 11,
+      "fn": 0,
+      "recall": 1.0
+    },
+    "low": {
+      "tp": 8,
+      "fn": 0,
+      "recall": 1.0
+    }
+  },
+  "avg_agent_latency_sec": 25.99,
+  "total_eval_elapsed_sec": 422.0
+}

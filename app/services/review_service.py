@@ -4,9 +4,7 @@ from datetime import datetime
 from app.models.schemas import ReviewRequest, ReviewResult
 from app.services.knowledge_base import KnowledgeBase
 from app.services.github import GitHubService
-from app.agent.code_reviewer import review_code
-from app.agent.security_scanner import scan_security
-from app.agent.doc_reviewer import review_docs
+from app.agent.pipeline import run_collaboration_review
 
 
 class ReviewService:
@@ -15,7 +13,7 @@ class ReviewService:
         self.knowledge_base = KnowledgeBase()
 
     async def process_review(self, request: ReviewRequest) -> ReviewResult:
-        """执行完整的审查流程：RAG 检索 + 三 Agent 并行审查 + 汇总"""
+        """执行完整的审查流程：RAG 检索 + Plan-Execute-Cooperate 协作流水线 + 回写"""
         review_id = str(uuid.uuid4())
 
         # 1. 从知识库检索相关编码规范
@@ -29,48 +27,27 @@ class ReviewService:
         if relevant_standards:
             context = "参考以下团队编码规范：\n" + "\n---\n".join(relevant_standards)
 
-        # 3. 三 Agent 并行审查
-        with ThreadPoolExecutor(max_workers=3) as executor:
-            future_code = executor.submit(review_code, request.diff_content)
-            future_security = executor.submit(scan_security, request.diff_content)
-            future_doc = executor.submit(review_docs, request.diff_content)
+        # 3. 按 diff 风险路由：小改动单审查器，大/敏感改动才使用协作流水线。
+        comment_body = run_collaboration_review(
+            diff_content=request.diff_content,
+            context=context,
+            source_context=request.source_context,
+        )
 
-        code_report = future_code.result()
-        security_report = future_security.result()
-        doc_report = future_doc.result()
-
-        # 4. 组装最终评论
-        comment_body = f"""## 🤖 CodeGuard 审查报告
-
-### 📝 代码质量
-{code_report}
-
-### 🔒 安全审查
-{security_report}
-
-### 📖 文档与可读性
-{doc_report}
-
-{f"### 参考规范\n{context}" if context else ""}
-
----
-*由 CodeGuard 自动生成 · Review ID: {review_id}*"""
-
-        # 5. 发布评论到 GitHub PR
-        await self.github.post_review_comment(
+        # 4. 更新该 PR 唯一的 CodeGuard 评论。任务重试不会刷出重复评论。
+        await self.github.upsert_review_comment(
             owner=request.repo_owner,
             repo=request.repo_name,
             pr_number=request.pr_number,
             body=comment_body,
         )
 
-        # 6. 返回审查结果
-        full_report = code_report + security_report + doc_report
+        # 5. 返回审查结果
         return ReviewResult(
             review_id=review_id,
             pr_number=request.pr_number,
             status="completed",
-            summary=code_report[:200],
-            issues_found=full_report.count("[严重]") + full_report.count("[建议]") + full_report.count("[注入风险]"),
+            summary=comment_body[:200],
+            issues_found=comment_body.count("[严重]") + comment_body.count("[建议]"),
             created_at=datetime.now(),
         )

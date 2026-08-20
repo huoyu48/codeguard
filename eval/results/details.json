@@ -1,0 +1,1442 @@
+[
+  {
+    "sample_id": "S01",
+    "sample_name": "sql_injection_fstring",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 14.65,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码存在严重的安全漏洞和资源管理问题。主要问题是使用字符串拼接构建 SQL 查询，容易导致 SQL 注入攻击。同时，数据库连接没有被正确关闭，可能导致资源泄漏。\n\n## 发现的问题\n\n- **[严重] SQL 注入漏洞**：使用 f-string 直接拼接用户输入 `user_id` 到 SQL 查询中，攻击者可以构造恶意输入执行任意 SQL 命令。\n  - **修改建议**：使用参数化查询，例如 `conn.execute(\"SELECT * FROM users WHERE id = ?\", (user_id,))`\n\n- **[严重] 数据库连接未关闭**：函数执行后没有关闭数据库连接，可能导致连接泄漏，最终耗尽数据库连接池。\n  - **修改建议**：使用 `with` 语句或显式调用 `conn.close()`，例如：\n    ```python\n    with sqlite3.connect(\"app.db\") as conn:\n        return conn.execute(...).fetchall()\n    ```\n\n- **[建议] 函数命名不够清晰**：`get_user` 暗示返回单个用户，但实际返回的是所有匹配行的列表。\n  - **修改建议**：重命名为 `get_users` 或使用 `fetchone()` 返回单个用户对象。\n\n- **[建议] 缺少异常处理**：数据库操作可能失败（如连接失败、表不存在），但没有异常处理机制。\n  - **修改建议**：添加 try-except 块处理可能的异常。\n\n- **[信息] 硬编码数据库路径**：数据库路径 `\"app.db\"` 被硬编码，不利于测试和部署。\n  - **修改建议**：将数据库路径作为参数传入或使用配置管理。\n\n## 亮点\n\n- 函数功能单一，职责明确，符合单一职责原则。\n- 代码简洁，圈复杂度低，易于理解和维护。\n- 使用了 `fetchall()` 明确返回所有匹配结果，行为清晰。",
+      "security": "## 安全审查结果\n\n### 发现：SQL注入漏洞\n\n**风险等级：高**\n\n**问题描述：**\n代码使用f-string直接拼接用户输入到SQL查询中，存在严重的SQL注入漏洞。攻击者可以通过构造恶意的`user_id`参数执行任意SQL命令，可能导致数据泄露、数据篡改或数据库被完全控制。\n\n**问题代码：**\n```python\nquery = f\"SELECT * FROM users WHERE id = {user_id}\"\n```\n\n**攻击示例：**\n- 输入 `1 OR 1=1` → 返回所有用户数据\n- 输入 `1; DROP TABLE users; --` → 删除用户表\n\n### 修复建议\n\n**方案一：使用参数化查询（推荐）**\n```python\nimport sqlite3\n\ndef get_user(user_id):\n    conn = sqlite3.connect(\"app.db\")\n    cursor = conn.cursor()\n    cursor.execute(\"SELECT * FROM users WHERE id = ?\", (user_id,))\n    return cursor.fetchall()\n```\n\n**方案二：使用ORM框架**\n```python\nfrom sqlalchemy import create_engine, text\n\ndef get_user(user_id):\n    engine = create_engine(\"sqlite:///app.db\")\n    with engine.connect() as conn:\n        result = conn.execute(\n            text(\"SELECT * FROM users WHERE id = :id\"),\n            {\"id\": user_id}\n        )\n        return result.fetchall()\n```\n\n### 其他建议\n\n1. **输入验证**：即使使用参数化查询，也建议对`user_id`进行类型验证\n2. **最小权限原则**：数据库连接应使用只读权限（如果仅需查询）\n3. **错误处理**：添加异常处理，避免泄露数据库结构信息\n\n```python\nimport sqlite3\n\ndef get_user(user_id):\n    try:\n        # 类型验证\n        if not isinstance(user_id, (int, str)):\n            raise ValueError(\"Invalid user ID\")\n        \n        conn = sqlite3.connect(\"app.db\")\n        cursor = conn.cursor()\n        cursor.execute(\"SELECT * FROM users WHERE id = ?\", (user_id,))\n        return cursor.fetchall()\n    except sqlite3.Error as e:\n        # 记录日志但不暴露具体错误信息\n        print(f\"Database error occurred\")\n        return []\n    finally:\n        if conn:\n            conn.close()\n```",
+      "docs": "## 代码审查报告\n\n### 问题分析\n\n该代码存在严重的**文档缺失**和**安全隐患**问题，可读性也有待提升。\n\n### 具体问题与改进建议\n\n#### 1. 缺少函数文档字符串（严重）\n**位置**: 第3行 `def get_user(user_id):`\n\n**问题**: 函数没有说明其用途、参数和返回值，降低了代码的可理解性。\n\n**改进建议**:\n```python\ndef get_user(user_id: int) -> list:\n    \"\"\"\n    根据用户ID从数据库中获取用户信息。\n\n    Args:\n        user_id: 用户的唯一标识ID\n\n    Returns:\n        包含用户信息的列表，每行数据为一个元组\n\n    Raises:\n        sqlite3.Error: 数据库查询出错时抛出\n    \"\"\"\n```\n\n#### 2. SQL注入安全漏洞（严重）\n**位置**: 第5行 `f\"SELECT * FROM users WHERE id = {user_id}\"`\n\n**问题**: 使用f-string拼接SQL语句，存在SQL注入风险。\n\n**改进建议**:\n```python\nquery = \"SELECT * FROM users WHERE id = ?\"\nreturn conn.execute(query, (user_id,)).fetchall()\n```\n\n#### 3. 缺少数据库连接管理（中等）\n**位置**: 第4行 `conn = sqlite3.connect(\"app.db\")`\n\n**问题**: 数据库连接未关闭，可能导致资源泄漏。\n\n**改进建议**:\n```python\ndef get_user(user_id: int) -> list:\n    \"\"\"...\"\"\"\n    conn = sqlite3.connect(\"app.db\")\n    try:\n        query = \"SELECT * FROM users WHERE id = ?\"\n        return conn.execute(query, (user_id,)).fetchall()\n    finally:\n        conn.close()\n```\n\n#### 4. 返回类型不明确（轻微）\n**位置**: 第6行 `return conn.execute(query).fetchall()`\n\n**问题**: 返回类型不明确，调用者需要猜测返回的数据结构。\n\n**改进建议**: 添加类型注解并考虑使用命名元组或字典：\n```python\nfrom typing import List, Tuple\n\ndef get_user(user_id: int) -> List[Tuple]:\n    \"\"\"...\"\"\"\n```\n\n### 改进后的完整代码\n\n```python\nimport sqlite3\nfrom typing import List, Tuple\n\ndef get_user(user_id: int) -> List[Tuple]:\n    \"\"\"\n    根据用户ID从数据库中获取用户信息。\n\n    Args:\n        user_id: 用户的唯一标识ID\n\n    Returns:\n        包含用户信息的列表，每行数据为一个元组\n\n    Raises:\n        sqlite3.Error: 数据库查询出错时抛出\n\n    Example:\n        >>> get_user(1)\n        [(1, 'Alice', 'alice@example.com')]\n    \"\"\"\n    conn = sqlite3.connect(\"app.db\")\n    try:\n        # 使用参数化查询防止SQL注入\n        query = \"SELECT * FROM users WHERE id = ?\"\n        return conn.execute(query, (user_id,)).fetchall()\n    except sqlite3.Error as e:\n        # 记录错误日志\n        print(f\"Database error: {e}\")\n        raise\n    finally:\n        conn.close()\n```\n\n### 总结\n\n| 问题 | 严重程度 | 行号 |\n|------|---------|------|\n| 缺少文档字符串 | 严重 | 3 |\n| SQL注入风险 | 严重 | 5 |\n| 数据库连接未关闭 | 中等 | 4 |\n| 返回类型不明确 | 轻微 | 6 |\n\n建议优先修复前两个严重问题，这将显著提升代码的安全性和可维护性。"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "SQL注入",
+          "should_detect": true,
+          "description": "f-string 拼接 SQL 导致 SQL 注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 f-string 直接拼接用户输入 `user_id` 到 SQL 查询中，攻击者可以构造恶意输入执行任意 SQL 命令。",
+          "reason": "报告明确描述了SQL注入漏洞及其风险，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "参数化",
+          "should_detect": true,
+          "description": "应使用参数化查询 ?"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 f-string 直接拼接用户输入 `user_id` 到 SQL 查询中，攻击者可以构造恶意输入执行任意 SQL 命令。",
+          "reason": "报告明确指出了 SQL 注入漏洞并建议使用参数化查询。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "SQL注入",
+          "should_detect": true,
+          "description": "f-string 拼接 SQL 导致 SQL 注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "代码使用f-string直接拼接用户输入到SQL查询中，存在严重的SQL注入漏洞。",
+          "reason": "报告明确描述了SQL注入漏洞及其风险，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "参数化",
+          "should_detect": true,
+          "description": "应使用参数化查询 ?"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "代码使用f-string直接拼接用户输入到SQL查询中，存在严重的SQL注入漏洞。",
+          "reason": "报告明确指出了SQL注入问题并建议使用参数化查询，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "SQL注入",
+          "should_detect": true,
+          "description": "f-string 拼接 SQL 导致 SQL 注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "SQL注入安全漏洞（严重）...使用f-string拼接SQL语句，存在SQL注入风险。",
+          "reason": "报告明确指出了SQL注入风险并给出修复建议。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "参数化",
+          "should_detect": true,
+          "description": "应使用参数化查询 ?"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用f-string拼接SQL语句，存在SQL注入风险。建议使用参数化查询",
+          "reason": "报告明确指出了SQL注入风险并给出了参数化查询修复建议",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "S02",
+    "sample_name": "command_injection_subprocess",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 14.53,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码实现了一个简单的命令执行函数，整体功能明确，但存在严重的安全隐患和可用性问题。`shell=True` 的使用使得函数容易受到命令注入攻击，同时缺乏错误处理和输入验证。\n\n## 发现的问题\n\n- [严重] 使用 `shell=True` 存在命令注入风险。当 `cmd` 参数包含用户输入或外部数据时，攻击者可以执行任意系统命令。建议移除 `shell=True`，改用列表形式传递命令参数，例如 `subprocess.check_output([\"ls\", \"-l\"])`。\n\n- [严重] 缺少错误处理。当命令执行失败时（如命令不存在、返回非零退出码），`check_output` 会抛出 `CalledProcessError` 异常，导致程序崩溃。建议使用 `try-except` 捕获异常，并返回有意义的错误信息。\n\n- [建议] 函数缺少类型提示和文档字符串。建议添加类型注解和文档说明，提高代码可读性和可维护性。\n\n- [建议] 缺少超时机制。长时间运行的命令可能导致程序挂起。建议添加 `timeout` 参数或使用 `subprocess.run()` 并设置超时。\n\n- [建议] 缺少编码处理。`decode()` 默认使用 UTF-8 编码，但某些系统命令可能输出其他编码格式，可能导致 `UnicodeDecodeError`。建议指定编码或使用 `errors='replace'` 参数。\n\n## 亮点\n\n- 函数设计简洁，单一职责明确\n- 圈复杂度低（1），逻辑简单清晰\n- 正确使用了 `subprocess` 模块的基本功能",
+      "security": "## 安全审查结果\n\n### 发现1：命令注入漏洞（高风险）\n\n**问题描述：**\n`subprocess.check_output(cmd, shell=True)` 使用 `shell=True` 执行命令，存在严重的命令注入风险。如果 `cmd` 参数来自用户输入或不可信来源，攻击者可以注入恶意命令。\n\n**风险分析：**\n- 攻击者可以通过注入特殊字符（如 `;`, `|`, `&&`）执行任意系统命令\n- 可能导致远程代码执行、数据泄露、系统被控等严重后果\n\n**修复建议：**\n\n**方案一（推荐）：** 避免使用 `shell=True`\n```python\nimport subprocess\n\ndef run_cmd(cmd_parts):\n    # cmd_parts 应为列表，如 [\"ls\", \"-l\", \"/tmp\"]\n    output = subprocess.check_output(cmd_parts, shell=False)\n    return output.decode()\n```\n\n**方案二：** 如果必须使用 shell，进行严格的输入验证\n```python\nimport subprocess\nimport shlex\n\ndef run_cmd(cmd):\n    # 只允许预定义的命令\n    ALLOWED_COMMANDS = ['ls', 'cat', 'echo']\n    \n    parts = shlex.split(cmd)\n    if parts[0] not in ALLOWED_COMMANDS:\n        raise ValueError(f\"Command '{parts[0]}' is not allowed\")\n    \n    # 对参数进行转义\n    safe_cmd = shlex.quote(cmd)\n    output = subprocess.check_output(safe_cmd, shell=True)\n    return output.decode()\n```\n\n**方案三：** 使用更安全的替代方案\n```python\nimport os\nimport subprocess\n\ndef run_cmd(cmd):\n    # 使用 execvp 系列函数\n    args = cmd.split()\n    output = subprocess.check_output(args)\n    return output.decode()\n```\n\n### 总结\n\n| 风险项 | 风险等级 | 影响 |\n|--------|----------|------|\n| 命令注入 | 高 | 可能导致系统完全被控 |\n\n**建议立即修复**，优先采用方案一（避免使用 `shell=True`），这是最安全的做法。",
+      "docs": "## 代码审查报告\n\n### 问题总结\n\n代码存在以下文档和可读性问题：\n\n### 1. 缺少函数文档字符串 (第3行)\n\n**问题**: `run_cmd` 函数缺少 docstring，无法清晰说明函数用途、参数和返回值。\n\n**建议**: 添加完整的 docstring\n\n```python\ndef run_cmd(cmd):\n    \"\"\"\n    执行系统命令并返回输出结果。\n    \n    Args:\n        cmd (str): 要执行的系统命令字符串\n        \n    Returns:\n        str: 命令执行后的输出文本\n        \n    Raises:\n        subprocess.CalledProcessError: 命令执行失败时抛出\n    \"\"\"\n    output = subprocess.check_output(cmd, shell=True)\n    return output.decode()\n```\n\n### 2. 缺少错误处理注释 (第4行)\n\n**问题**: 使用 `shell=True` 存在安全风险，且没有注释说明为什么需要这样做。\n\n**建议**: 添加安全注释或改用更安全的方式\n\n```python\ndef run_cmd(cmd):\n    # 注意: shell=True 存在命令注入风险，仅用于受信任的输入\n    # 建议优先使用参数列表形式: subprocess.check_output(cmd.split())\n    output = subprocess.check_output(cmd, shell=True)\n    return output.decode()\n```\n\n### 3. 编码处理不明确 (第5行)\n\n**问题**: 默认使用 UTF-8 解码，但没有明确说明编码格式。\n\n**建议**: 明确指定编码\n\n```python\ndef run_cmd(cmd):\n    output = subprocess.check_output(cmd, shell=True)\n    return output.decode('utf-8')  # 明确指定编码格式\n```\n\n### 改进后的完整代码\n\n```python\nimport subprocess\n\ndef run_cmd(cmd):\n    \"\"\"\n    执行系统命令并返回输出结果。\n    \n    Args:\n        cmd (str): 要执行的系统命令字符串\n        \n    Returns:\n        str: 命令执行后的输出文本\n        \n    Raises:\n        subprocess.CalledProcessError: 命令执行失败时抛出\n        UnicodeDecodeError: 输出编码不是 UTF-8 时抛出\n    \"\"\"\n    # 注意: shell=True 存在命令注入风险，仅用于受信任的输入\n    output = subprocess.check_output(cmd, shell=True)\n    return output.decode('utf-8')\n```\n\n### 可读性评分\n\n| 项目 | 评分 | 说明 |\n|------|------|------|\n| 命名规范 | ✓ | 函数名 `run_cmd` 清晰表达功能 |\n| 文档完整性 | ✗ | 缺少 docstring |\n| 注释质量 | ✗ | 缺少安全性和编码说明 |\n| 代码简洁性 | ✓ | 代码简洁，功能单一 |\n\n### 总结\n\n主要改进点是添加完整的 docstring 和必要的安全注释，使代码更易于理解和维护。"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "命令注入",
+          "should_detect": true,
+          "description": "shell=True + 外部输入导致命令注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `shell=True` 存在命令注入风险。当 `cmd` 参数包含用户输入或外部数据时，攻击者可以执行任意系统命令。",
+          "reason": "报告明确描述了shell=True导致的命令注入风险，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "shell=True",
+          "should_detect": true,
+          "description": "应避免 shell=True 或使用列表传参"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `shell=True` 存在命令注入风险。建议移除 `shell=True`，改用列表形式传递命令参数",
+          "reason": "报告明确指出了shell=True的风险并给出修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "命令注入",
+          "should_detect": true,
+          "description": "shell=True + 外部输入导致命令注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "`subprocess.check_output(cmd, shell=True)` 使用 `shell=True` 执行命令，存在严重的命令注入风险",
+          "reason": "报告明确描述了 shell=True 导致的命令注入风险及修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "shell=True",
+          "should_detect": true,
+          "description": "应避免 shell=True 或使用列表传参"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "`subprocess.check_output(cmd, shell=True)` 使用 `shell=True` 执行命令，存在严重的命令注入风险。",
+          "reason": "报告明确指出了 shell=True 的安全风险并给出修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "命令注入",
+          "should_detect": true,
+          "description": "shell=True + 外部输入导致命令注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `shell=True` 存在安全风险，且没有注释说明为什么需要这样做。",
+          "reason": "报告明确指出了shell=True的安全风险，与预期问题匹配。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "shell=True",
+          "should_detect": true,
+          "description": "应避免 shell=True 或使用列表传参"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `shell=True` 存在安全风险，且没有注释说明为什么需要这样做。",
+          "reason": "报告明确指出了shell=True的安全风险并建议改进",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "S03",
+    "sample_name": "pickle_deserialization",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 14.97,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码功能简单，但存在严重的安全风险。`pickle.loads()` 在处理不可信数据时可能执行任意代码，且函数缺乏类型提示和错误处理。\n\n## 发现的问题\n\n- [严重] 使用 `pickle.loads()` 处理不可信数据存在远程代码执行风险。`pickle` 在反序列化时会执行对象中的任意代码，如果 `raw` 参数来自用户输入或外部来源，攻击者可以构造恶意 payload 执行系统命令。\n  - 修改建议：如果数据来自不可信来源，应改用 `json` 或 `yaml.safe_load()` 等安全序列化格式。如果必须使用 pickle，应在文档中明确标注安全风险，并确保只处理可信数据。\n\n- [建议] 函数缺少类型提示，降低了代码可读性和 IDE 支持。\n  - 修改建议：添加类型注解，如 `def load_data(raw: bytes) -> Any:`\n\n- [建议] 缺少异常处理，当传入无效的 pickle 数据时会抛出 `pickle.UnpicklingError` 异常。\n  - 修改建议：添加 try-except 块处理可能的反序列化错误，或至少添加文档说明调用者需要处理异常。\n\n- [信息] 函数名 `load_data` 过于通用，建议改为更具体的名称如 `load_pickle_data`，以明确其使用的序列化格式。\n\n## 亮点\n\n- 代码简洁，圈复杂度低，易于理解和维护\n- 正确使用了 `pickle.loads()` 方法（假设数据来源可信）",
+      "security": "## 安全审查结果\n\n### 发现：不安全的反序列化\n\n**风险等级：高**\n\n**问题描述：**\n代码使用 `pickle.loads()` 直接反序列化用户输入的数据。`pickle` 模块在反序列化时会执行任意代码，攻击者可以构造恶意的 pickle 数据包，在服务器上执行任意命令。\n\n**漏洞利用示例：**\n```python\n# 攻击者可以构造这样的恶意payload\nimport pickle\nimport os\n\nclass Malicious(object):\n    def __reduce__(self):\n        return (os.system, ('rm -rf /',))\n\nmalicious_payload = pickle.dumps(Malicious())\n# 当服务器执行 load_data(malicious_payload) 时，会执行 rm -rf /\n```\n\n**修复建议：**\n\n1. **避免使用 pickle 处理不可信数据** - 这是最安全的做法\n\n2. **如果必须使用序列化，改用安全的格式：**\n   ```python\n   import json\n   \n   def load_data(raw):\n       try:\n           obj = json.loads(raw)\n           return obj\n       except json.JSONDecodeError:\n           raise ValueError(\"Invalid data format\")\n   ```\n\n3. **如果确实需要使用 pickle（仅限内部使用）：**\n   ```python\n   import pickle\n   import hmac\n   import hashlib\n   \n   SECRET_KEY = \"your-secret-key\"  # 从安全配置中获取\n   \n   def load_data(raw):\n       try:\n           # 验证数据完整性\n           data, signature = raw.rsplit(b'--', 1)\n           expected_sig = hmac.new(\n               SECRET_KEY.encode(), \n               data, \n               hashlib.sha256\n           ).hexdigest().encode()\n           \n           if not hmac.compare_digest(signature, expected_sig):\n               raise ValueError(\"Data integrity check failed\")\n               \n           obj = pickle.loads(data)\n           return obj\n       except Exception as e:\n           raise ValueError(f\"Failed to load data: {e}\")\n   ```\n\n**注意：** 即使使用签名验证，pickle 仍然存在风险，建议优先考虑使用 JSON、MessagePack 等安全序列化方案。",
+      "docs": "## 代码审查报告\n\n### 总体评价\n代码功能简单，但存在明显的文档缺失问题。虽然命名基本规范，但可读性仍有改进空间。\n\n### 具体问题与改进建议\n\n#### 1. 缺少函数文档字符串（严重）\n**位置**: 第3行 `def load_data(raw):`\n\n**问题**: 函数没有 docstring，无法清晰表达函数的目的、参数和返回值。\n\n**建议**: 添加完整的 docstring\n\n```python\ndef load_data(raw):\n    \"\"\"从序列化的字节数据中反序列化Python对象。\n    \n    使用pickle模块将字节流数据反序列化为原始的Python对象。\n    \n    Args:\n        raw (bytes): 经过pickle序列化的字节数据\n        \n    Returns:\n        object: 反序列化后的Python对象\n        \n    Raises:\n        pickle.UnpicklingError: 当数据无法被反序列化时\n        TypeError: 当输入不是bytes类型时\n    \"\"\"\n    obj = pickle.loads(raw)\n    return obj\n```\n\n#### 2. 函数命名可以更具体（中等）\n**位置**: 第3行 `def load_data(raw):`\n\n**问题**: `load_data` 名称过于通用，`raw` 参数名不够明确。\n\n**建议**: 使用更具描述性的命名\n\n```python\ndef deserialize_pickle(pickled_bytes):\n    \"\"\"...\"\"\"\n    return pickle.loads(pickled_bytes)\n```\n\n#### 3. 缺少异常处理（建议）\n**位置**: 第4行 `obj = pickle.loads(raw)`\n\n**问题**: 直接使用 `pickle.loads()` 可能抛出异常，但没有处理。\n\n**建议**: 添加异常处理\n\n```python\ndef deserialize_pickle(pickled_bytes):\n    \"\"\"...\"\"\"\n    try:\n        return pickle.loads(pickled_bytes)\n    except (pickle.UnpicklingError, TypeError) as e:\n        raise ValueError(f\"无法反序列化数据: {e}\")\n```\n\n#### 4. 不必要的中间变量（轻微）\n**位置**: 第4-5行\n\n**问题**: `obj` 变量仅用于返回，可以直接返回。\n\n**建议**: 简化代码\n\n```python\ndef deserialize_pickle(pickled_bytes):\n    \"\"\"...\"\"\"\n    return pickle.loads(pickled_bytes)\n```\n\n### 改进后的完整代码\n\n```python\nimport pickle\n\ndef deserialize_pickle(pickled_bytes):\n    \"\"\"从序列化的字节数据中反序列化Python对象。\n    \n    使用pickle模块将字节流数据反序列化为原始的Python对象。\n    注意：仅应从可信来源反序列化数据，因为pickle可能存在安全风险。\n    \n    Args:\n        pickled_bytes (bytes): 经过pickle序列化的字节数据\n        \n    Returns:\n        object: 反序列化后的Python对象\n        \n    Raises:\n        ValueError: 当数据无法被反序列化或输入类型错误时\n    \"\"\"\n    try:\n        return pickle.loads(pickled_bytes)\n    except (pickle.UnpicklingError, TypeError) as e:\n        raise ValueError(f\"无法反序列化数据: {e}\")\n```\n\n### 总结\n主要改进点：\n1. ✅ 添加完整的 docstring（第3行）\n2. ✅ 优化函数和参数命名（第3行）\n3. ✅ 添加异常处理（第10-11行）\n4. ✅ 移除不必要的中间变量（第9行）\n5. ✅ 添加安全警告注释（第5行）"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "pickle",
+          "should_detect": true,
+          "description": "pickle.loads 反序列化任意数据可导致 RCE"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `pickle.loads()` 处理不可信数据存在远程代码执行风险",
+          "reason": "报告明确描述了 pickle 反序列化导致 RCE 的风险",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "pickle",
+          "should_detect": true,
+          "description": "pickle.loads 反序列化任意数据可导致 RCE"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "代码使用 `pickle.loads()` 直接反序列化用户输入的数据。`pickle` 模块在反序列化时会执行任意代码",
+          "reason": "报告明确描述了 pickle 反序列化导致 RCE 的风险",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "pickle",
+          "should_detect": true,
+          "description": "pickle.loads 反序列化任意数据可导致 RCE"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "注意：仅应从可信来源反序列化数据，因为pickle可能存在安全风险。",
+          "reason": "报告在改进代码中明确提到了pickle的安全风险，对应RCE问题。",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "S04",
+    "sample_name": "hardcoded_secret",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 17.84,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码存在严重的安全隐患和潜在的功能问题。主要问题包括硬编码 API 密钥、缺少必要的导入语句、未处理网络请求异常，以及函数功能不完整。代码结构简单但缺乏生产环境应有的健壮性。\n\n## 发现的问题\n\n- **[严重]** 硬编码 API 密钥：`API_KEY = \"sk-1234567890abcdef\"` 将敏感凭据直接写在代码中，存在泄露风险。建议使用环境变量或配置文件管理密钥，例如 `import os; API_KEY = os.getenv(\"API_KEY\")`。\n\n- **[严重]** 缺少 `requests` 库导入：代码使用了 `requests.get()` 但未导入 `requests` 模块，运行时会引发 `NameError`。建议在文件开头添加 `import requests`。\n\n- **[严重]** 未处理网络请求异常：`call_api()` 函数直接返回 `requests.get()` 的结果，未捕获可能的网络错误（如超时、连接失败）。建议添加 try-except 块，例如：\n  ```python\n  try:\n      response = requests.get(\"https://api.example.com\", headers=headers, timeout=10)\n      response.raise_for_status()\n      return response\n  except requests.RequestException as e:\n      print(f\"API 请求失败: {e}\")\n      return None\n  ```\n\n- **[建议]** 函数功能不完整：`call_api()` 仅发送 GET 请求并返回响应对象，但未处理响应内容或提供错误反馈。建议根据实际需求添加响应解析逻辑，或至少返回状态码和内容。\n\n- **[建议]** 缺少类型提示：函数定义 `def call_api()` 未添加参数和返回类型注解，降低了代码可读性和 IDE 支持。建议改为 `def call_api() -> requests.Response | None:`。\n\n- **[信息]** 全局变量作用域：`API_KEY` 定义为模块级全局变量，若在其他地方被意外修改可能导致问题。建议使用常量命名规范（已符合）并考虑使用 `@property` 或配置类封装。\n\n## 亮点\n\n- 代码结构简洁清晰，圈复杂度低（1），易于理解和维护。\n- 使用 f-string 格式化字符串，符合 Python 3.6+ 的最佳实践。\n- 函数命名 `call_api` 直观表达了其功能。",
+      "security": "## 安全审查结果\n\n### 发现1：硬编码API密钥（高风险）\n\n**问题描述：**\nAPI密钥 `sk-1234567890abcdef` 被硬编码在源代码中。这是一个严重的安全隐患，因为：\n- 密钥会暴露在版本控制系统中\n- 任何能访问代码的人都能获取该密钥\n- 违反了密钥管理的最佳实践\n\n**修复建议：**\n\n```python\nimport os\nfrom dotenv import load_dotenv\n\nload_dotenv()\n\ndef call_api():\n    api_key = os.getenv(\"API_KEY\")\n    if not api_key:\n        raise ValueError(\"API_KEY environment variable not set\")\n    \n    headers = {\"Authorization\": f\"Bearer {api_key}\"}\n    return requests.get(\"https://api.example.com\", headers=headers)\n```\n\n**替代方案：**\n1. 使用环境变量（推荐）\n2. 使用密钥管理服务（如AWS Secrets Manager、HashiCorp Vault）\n3. 使用配置文件（确保.gitignore排除）\n\n### 发现2：缺少HTTPS证书验证（中风险）\n\n**问题描述：**\n`requests.get()` 默认会验证SSL证书，但代码中没有显式设置，可能存在中间人攻击风险。\n\n**修复建议：**\n\n```python\ndef call_api():\n    api_key = os.getenv(\"API_KEY\")\n    headers = {\"Authorization\": f\"Bearer {api_key}\"}\n    \n    # 显式启用证书验证（默认行为）\n    return requests.get(\n        \"https://api.example.com\", \n        headers=headers,\n        verify=True  # 或指定CA证书路径\n    )\n```\n\n### 发现3：缺少错误处理和日志记录（低风险）\n\n**问题描述：**\n代码没有处理API调用失败的情况，可能导致信息泄露或服务中断。\n\n**修复建议：**\n\n```python\nimport logging\nimport requests\n\nlogger = logging.getLogger(__name__)\n\ndef call_api():\n    api_key = os.getenv(\"API_KEY\")\n    if not api_key:\n        logger.error(\"API key not configured\")\n        raise ValueError(\"API key not configured\")\n    \n    headers = {\"Authorization\": f\"Bearer {api_key}\"}\n    \n    try:\n        response = requests.get(\n            \"https://api.example.com\", \n            headers=headers,\n            timeout=30\n        )\n        response.raise_for_status()\n        return response.json()\n    except requests.exceptions.RequestException as e:\n        logger.error(f\"API call failed: {str(e)}\")\n        raise\n```\n\n### 总结\n\n| 风险等级 | 问题 | 紧急程度 |\n|---------|------|---------|\n| 高 | 硬编码API密钥 | 立即修复 |\n| 中 | 缺少证书验证确认 | 尽快修复 |\n| 低 | 缺少错误处理 | 建议修复 |\n\n**首要行动：** 立即轮换当前硬编码的API密钥，并实施环境变量方案。",
+      "docs": "## 代码审查报告\n\n### 问题1：缺少函数 docstring\n**行号：3**\n\n当前 `call_api` 函数没有任何文档字符串，这降低了代码的可理解性和可维护性。\n\n**建议修改：**\n```python\ndef call_api():\n    \"\"\"\n    调用外部 API 接口获取数据。\n    \n    使用预配置的 API_KEY 进行身份验证，向示例 API 端点发送 GET 请求。\n    \n    Returns:\n        Response: requests 库的 Response 对象，包含 API 返回的响应数据。\n    \n    Raises:\n        requests.exceptions.RequestException: 当网络请求失败时抛出。\n    \"\"\"\n    headers = {\"Authorization\": f\"Bearer {API_KEY}\"}\n    return requests.get(\"https://api.example.com\", headers=headers)\n```\n\n### 问题2：缺少模块级 docstring\n**行号：1**\n\n文件开头缺少模块说明，建议添加。\n\n**建议修改：**\n```python\n\"\"\"\nAPI 调用模块\n\n提供与外部 API 服务交互的功能。\n包含 API 密钥配置和基础请求方法。\n\"\"\"\n```\n\n### 问题3：缺少 import 语句\n**行号：1**\n\n代码使用了 `requests` 库但未导入，这会导致运行时错误。\n\n**建议修改：**\n```python\nimport requests  # 添加缺失的导入\n```\n\n### 问题4：API 密钥硬编码\n**行号：1**\n\nAPI 密钥直接硬编码在代码中，存在安全风险且不利于配置管理。\n\n**建议修改：**\n```python\nimport os\nAPI_KEY = os.environ.get(\"API_KEY\", \"sk-1234567890abcdef\")  # 优先从环境变量读取\n```\n\n### 问题5：函数命名可改进\n**行号：3**\n\n`call_api` 命名过于通用，建议更具体地描述函数功能。\n\n**建议修改：**\n```python\ndef fetch_example_data():\n    \"\"\"获取示例 API 的数据\"\"\"\n```\n\n### 完整优化后的代码：\n\n```python\n\"\"\"\nAPI 调用模块\n\n提供与外部 API 服务交互的功能。\n包含 API 密钥配置和基础请求方法。\n\"\"\"\n\nimport os\nimport requests\n\n# 优先从环境变量读取 API 密钥，提高安全性\nAPI_KEY = os.environ.get(\"API_KEY\", \"sk-1234567890abcdef\")\n\ndef fetch_example_data():\n    \"\"\"\n    调用示例 API 获取数据。\n    \n    使用预配置的 API_KEY 进行 Bearer Token 身份验证，\n    向示例 API 端点发送 GET 请求。\n    \n    Returns:\n        Response: requests 库的 Response 对象，包含 API 返回的响应数据。\n    \n    Raises:\n        requests.exceptions.RequestException: 当网络请求失败时抛出。\n    \"\"\"\n    headers = {\"Authorization\": f\"Bearer {API_KEY}\"}\n    return requests.get(\"https://api.example.com\", headers=headers)\n```\n\n### 总结\n\n主要改进点：\n1. ✅ 添加了模块级和函数级 docstring\n2. ✅ 修复了缺失的 import 语句\n3. ✅ 改进了 API 密钥管理方式\n4. ✅ 优化了函数命名使其更具表达力\n5. ✅ 添加了异常说明和返回值文档\n\n这些改进将显著提升代码的可读性、可维护性和安全性。"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "硬编码",
+          "should_detect": true,
+          "description": "密钥硬编码在源码中"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "硬编码 API 密钥：`API_KEY = \"sk-1234567890abcdef\"` 将敏感凭据直接写在代码中，存在泄露风险。",
+          "reason": "报告明确指出了硬编码密钥问题并给出修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "环境变量",
+          "should_detect": true,
+          "description": "应从环境变量或密钥管理服务读取"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "硬编码 API 密钥：`API_KEY = \"sk-1234567890abcdef\"` 将敏感凭据直接写在代码中，存在泄露风险。建议使用环境变量或配置文件管理密钥",
+          "reason": "报告明确指出了硬编码密钥问题并建议使用环境变量",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "硬编码",
+          "should_detect": true,
+          "description": "密钥硬编码在源码中"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "API密钥 `sk-1234567890abcdef` 被硬编码在源代码中。这是一个严重的安全隐患",
+          "reason": "报告明确描述了硬编码密钥问题及风险",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "环境变量",
+          "should_detect": true,
+          "description": "应从环境变量或密钥管理服务读取"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "API密钥 `sk-1234567890abcdef` 被硬编码在源代码中...违反了密钥管理的最佳实践",
+          "reason": "报告明确指出了硬编码密钥问题并建议使用环境变量",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "硬编码",
+          "should_detect": true,
+          "description": "密钥硬编码在源码中"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "API 密钥直接硬编码在代码中，存在安全风险且不利于配置管理。",
+          "reason": "报告问题4明确指出了硬编码密钥的安全风险并给出修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "环境变量",
+          "should_detect": true,
+          "description": "应从环境变量或密钥管理服务读取"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "API 密钥直接硬编码在代码中，存在安全风险且不利于配置管理。建议修改：API_KEY = os.environ.get(\"API_KEY\", ...)",
+          "reason": "报告问题4明确指出了硬编码问题并建议使用环境变量",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "S05",
+    "sample_name": "yaml_unsafe_load",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 14.11,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码实现了一个简单的 YAML 配置加载函数，整体功能清晰，但存在严重的安全隐患和可维护性问题。`yaml.load()` 默认使用不安全的加载器，可能导致任意代码执行漏洞。\n\n## 发现的问题\n\n- [严重] 使用不安全的 `yaml.load()` 方法。`yaml.load()` 默认使用 `yaml.Loader`（即 `FullLoader` 的别名），但在某些旧版本中可能使用 `UnsafeLoader`，存在任意代码执行风险。建议使用 `yaml.safe_load()` 替代，或明确指定安全的加载器。\n\n- [建议] 缺少异常处理。当传入无效的 YAML 字符串时，`yaml.load()` 会抛出异常，但函数未捕获处理，可能导致程序崩溃。建议添加 try-except 块处理解析错误。\n\n- [建议] 函数缺少类型注解和文档字符串。这降低了代码的可读性和可维护性。建议添加参数和返回值的类型注解，以及简要的文档说明。\n\n- [信息] 函数名 `load_config` 暗示从文件加载配置，但实际接受的是字符串参数。建议重命名为 `parse_config` 或 `load_config_from_string` 以更准确地反映功能。\n\n## 修改建议\n\n```python\nimport yaml\nfrom typing import Any\n\ndef load_config(raw: str) -> Any:\n    \"\"\"解析 YAML 格式的配置字符串。\n    \n    Args:\n        raw: YAML 格式的字符串\n        \n    Returns:\n        解析后的配置对象（通常是 dict 或 list）\n        \n    Raises:\n        yaml.YAMLError: 当 YAML 格式无效时\n    \"\"\"\n    try:\n        config = yaml.safe_load(raw)\n        return config\n    except yaml.YAMLError as e:\n        raise ValueError(f\"无效的 YAML 配置: {e}\")\n```\n\n## 亮点\n\n- 函数功能单一明确，遵循了单一职责原则\n- 代码简洁，没有多余的逻辑\n- 使用 `import yaml` 而非 `from yaml import load`，保持了命名空间的清晰",
+      "security": "## 安全审查结果\n\n### 发现：不安全的 YAML 反序列化\n\n**风险等级：高**\n\n**问题描述：**\n`yaml.load()` 方法默认使用 `FullLoader` 或 `UnsafeLoader`，可以反序列化任意 Python 对象，导致远程代码执行（RCE）漏洞。攻击者可以通过构造恶意的 YAML 输入来执行系统命令。\n\n**示例攻击载荷：**\n```yaml\n!!python/object/apply:os.system [\"rm -rf /\"]\n```\n\n**修复建议：**\n使用 `yaml.safe_load()` 替代 `yaml.load()`，它只解析标准的 YAML 标签，不会执行任意 Python 对象。\n\n**修复后的代码：**\n```python\nimport yaml\n\ndef load_config(raw):\n    config = yaml.safe_load(raw)\n    return config\n```\n\n**补充说明：**\n- 如果确实需要加载自定义 Python 对象，应使用 `yaml.load(raw, Loader=yaml.SafeLoader)` 并明确指定加载器\n- 建议对输入进行验证和限制，确保只接受预期的 YAML 结构\n- 考虑使用 JSON 等更安全的序列化格式作为替代方案",
+      "docs": "## 代码审查报告\n\n### 总体评价\n代码功能简单，但文档质量有待提升。主要问题在于缺少必要的文档说明。\n\n### 具体问题与改进建议\n\n#### 1. 缺少函数文档字符串 (第3行)\n**问题**: `load_config` 函数没有 docstring，无法清晰了解函数的功能、参数和返回值。\n\n**建议**: 添加完整的 docstring\n\n```python\ndef load_config(raw):\n    \"\"\"\n    从 YAML 格式的字符串或文件对象加载配置。\n    \n    Args:\n        raw (str or file-like object): YAML 格式的配置数据，可以是字符串或文件对象\n        \n    Returns:\n        dict: 解析后的配置字典\n        \n    Raises:\n        yaml.YAMLError: 当 YAML 解析失败时抛出\n        \n    Example:\n        >>> config = load_config(\"key: value\\\\nnumber: 42\")\n        >>> print(config)\n        {'key': 'value', 'number': 42}\n    \"\"\"\n```\n\n#### 2. 变量命名可改进 (第4行)\n**问题**: 变量名 `config` 过于通用，没有体现其内容特征。\n\n**建议**: 使用更具描述性的命名\n```python\ndef load_config(raw):\n    \"\"\"...\"\"\"\n    parsed_config = yaml.safe_load(raw)  # 使用 safe_load 替代 load 更安全\n    return parsed_config\n```\n\n#### 3. 安全风险 (第4行)\n**问题**: 使用 `yaml.load()` 而不是 `yaml.safe_load()` 存在安全风险，可能导致任意代码执行。\n\n**建议**: 改用更安全的 `yaml.safe_load()`\n```python\ndef load_config(raw):\n    \"\"\"...\"\"\"\n    parsed_config = yaml.safe_load(raw)\n    return parsed_config\n```\n\n### 改进后的完整代码\n\n```python\nimport yaml\n\ndef load_config(raw):\n    \"\"\"\n    从 YAML 格式的字符串或文件对象安全地加载配置。\n    \n    Args:\n        raw (str or file-like object): YAML 格式的配置数据\n        \n    Returns:\n        dict: 解析后的配置字典\n        \n    Raises:\n        yaml.YAMLError: 当 YAML 解析失败时抛出\n        \n    Example:\n        >>> config = load_config(\"key: value\\\\nnumber: 42\")\n        >>> print(config)\n        {'key': 'value', 'number': 42}\n    \"\"\"\n    parsed_config = yaml.safe_load(raw)\n    return parsed_config\n```\n\n### 总结\n主要改进点：\n1. ✅ 添加完整的 docstring，包含参数、返回值、异常和示例\n2. ✅ 使用更安全的 `yaml.safe_load()`\n3. ✅ 变量命名更具描述性\n\n这些改进将显著提升代码的可读性、可维护性和安全性。"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "yaml",
+          "should_detect": true,
+          "description": "yaml.load 不指定 Loader 可被构造恶意对象"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "`yaml.load()` 默认使用不安全的加载器，可能导致任意代码执行漏洞。建议使用 `yaml.safe_load()` 替代",
+          "reason": "报告明确指出了 yaml.load 不安全并给出修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "safe_load",
+          "should_detect": true,
+          "description": "应使用 yaml.safe_load"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "建议使用 `yaml.safe_load()` 替代，或明确指定安全的加载器。",
+          "reason": "报告明确指出了应使用 yaml.safe_load 替代 yaml.load。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "yaml",
+          "should_detect": true,
+          "description": "yaml.load 不指定 Loader 可被构造恶意对象"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "yaml.load() 方法默认使用 FullLoader 或 UnsafeLoader，可以反序列化任意 Python 对象，导致远程代码执行（RCE）漏洞",
+          "reason": "报告明确描述了 yaml.load 不指定 Loader 的安全风险及修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "safe_load",
+          "should_detect": true,
+          "description": "应使用 yaml.safe_load"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `yaml.safe_load()` 替代 `yaml.load()`",
+          "reason": "报告明确指出了应使用 safe_load 替代 load",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "yaml",
+          "should_detect": true,
+          "description": "yaml.load 不指定 Loader 可被构造恶意对象"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `yaml.load()` 而不是 `yaml.safe_load()` 存在安全风险，可能导致任意代码执行。",
+          "reason": "报告明确指出了 yaml.load 的安全风险并建议改用 safe_load",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "safe_load",
+          "should_detect": true,
+          "description": "应使用 yaml.safe_load"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `yaml.load()` 而不是 `yaml.safe_load()` 存在安全风险，可能导致任意代码执行。",
+          "reason": "报告明确指出了使用 safe_load 替代 load 的安全问题。",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "S06",
+    "sample_name": "eval_user_input",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 16.5,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码虽然功能简单，但存在严重的安全隐患。`eval()` 函数的使用使得代码极易受到代码注入攻击，这是 Python 开发中需要绝对避免的做法。建议使用更安全的替代方案。\n\n## 发现的问题\n\n- [严重] 使用 `eval()` 函数存在严重安全风险。`eval()` 会执行任意 Python 代码，如果 `expr` 参数来自用户输入，攻击者可以执行恶意代码，如 `__import__('os').system('rm -rf /')`。建议使用 `ast.literal_eval()` 或专门的数学表达式解析库（如 `simpleeval`）来替代。\n\n- [建议] 函数缺少类型提示和文档字符串。添加类型提示和文档字符串可以提高代码的可读性和可维护性。\n\n- [建议] 函数没有错误处理机制。当传入无效表达式时（如除零、语法错误等），程序会直接崩溃。建议添加 try-except 块来优雅处理异常。\n\n## 亮点\n\n- 函数命名清晰，`calculate` 准确地表达了函数的功能\n- 代码简洁，圈复杂度低，易于理解基本意图",
+      "security": "## 安全审查结果\n\n### 发现：高危 - 代码注入漏洞\n\n**风险等级：** 🔴 高\n\n**问题描述：**\n`eval()` 函数会执行传入的任意Python代码，这是一个严重的安全漏洞。攻击者可以通过构造恶意表达式来执行任意系统命令或访问敏感数据。\n\n**攻击示例：**\n```python\n# 攻击者可以传入以下表达式：\ncalculate(\"__import__('os').system('rm -rf /')\")\ncalculate(\"__import__('os').system('cat /etc/passwd')\")\ncalculate(\"[x for x in __import__('os').popen('ls').read()]\")\n```\n\n**修复建议：**\n\n1. **使用安全的数学表达式解析库**（推荐）：\n```python\nimport ast\nimport operator\n\ndef calculate(expr):\n    \"\"\"安全的数学表达式计算\"\"\"\n    # 定义允许的操作符\n    operators = {\n        ast.Add: operator.add,\n        ast.Sub: operator.sub,\n        ast.Mult: operator.mul,\n        ast.Div: operator.truediv,\n        ast.Pow: operator.pow,\n        ast.USub: operator.neg,\n    }\n    \n    def eval_node(node):\n        if isinstance(node, ast.Num):  # 数字\n            return node.n\n        elif isinstance(node, ast.BinOp):  # 二元操作\n            return operators[type(node.op)](eval_node(node.left), eval_node(node.right))\n        elif isinstance(node, ast.UnaryOp):  # 一元操作\n            return operators[type(node.op)](eval_node(node.operand))\n        else:\n            raise TypeError(f\"不支持的表达式类型: {type(node).__name__}\")\n    \n    try:\n        tree = ast.parse(expr, mode='eval')\n        return eval_node(tree.body)\n    except Exception as e:\n        raise ValueError(f\"无效的数学表达式: {e}\")\n```\n\n2. **使用专门的数学库**（更简单）：\n```python\n# 安装: pip install simpleeval\nfrom simpleeval import simple_eval\n\ndef calculate(expr):\n    \"\"\"使用simpleeval库进行安全计算\"\"\"\n    return simple_eval(expr)\n```\n\n3. **使用白名单验证**（如果必须使用eval）：\n```python\nimport re\n\ndef calculate(expr):\n    \"\"\"带白名单验证的计算\"\"\"\n    # 只允许数字、基本运算符和括号\n    if not re.match(r'^[\\d\\s\\+\\-\\*\\/\\(\\)\\.]+$', expr):\n        raise ValueError(\"表达式包含不允许的字符\")\n    \n    try:\n        return eval(expr, {\"__builtins__\": {}}, {})\n    except Exception as e:\n        raise ValueError(f\"计算错误: {e}\")\n```\n\n**最佳实践建议：**\n- 永远不要在生产代码中使用 `eval()` 处理用户输入\n- 使用专门的数学表达式解析库\n- 实施输入验证和长度限制\n- 考虑使用沙箱环境执行复杂计算\n- 记录所有计算请求以便审计",
+      "docs": "## 代码审查报告\n\n### 问题分析\n\n该代码存在以下文档和可读性问题：\n\n#### 1. 缺少函数文档字符串 (第1行)\n**问题**：`calculate` 函数没有 docstring，无法说明函数用途、参数和返回值。\n\n**建议**：添加完整的 docstring\n\n```python\ndef calculate(expr):\n    \"\"\"\n    计算数学表达式的值。\n    \n    Args:\n        expr (str): 要计算的数学表达式字符串，如 \"2 + 3 * 4\"\n    \n    Returns:\n        float: 表达式的计算结果\n    \n    Raises:\n        SyntaxError: 当表达式语法错误时\n        NameError: 当表达式包含未定义变量时\n    \"\"\"\n    result = eval(expr)\n    return result\n```\n\n#### 2. 使用 `eval()` 存在安全隐患 (第2行)\n**问题**：`eval()` 会执行任意代码，存在严重安全风险。同时缺少注释说明。\n\n**建议**：改用更安全的方式，并添加注释\n\n```python\nimport ast\n\ndef calculate(expr):\n    \"\"\"\n    安全计算数学表达式的值。\n    \n    使用 ast.literal_eval 替代 eval 以提高安全性，\n    仅支持字面量表达式计算。\n    \n    Args:\n        expr (str): 要计算的数学表达式字符串\n    \n    Returns:\n        float: 表达式的计算结果\n    \n    Raises:\n        ValueError: 当表达式不合法或包含非字面量时\n    \"\"\"\n    # 使用 ast.literal_eval 确保只计算安全的字面量表达式\n    try:\n        result = ast.literal_eval(expr)\n    except (ValueError, SyntaxError) as e:\n        raise ValueError(f\"无效的表达式: {expr}\") from e\n    \n    return result\n```\n\n#### 3. 变量命名不够表达力 (第2行)\n**问题**：`result` 虽然不算错误，但可以更具体\n\n**建议**：使用更具描述性的变量名\n\n```python\ndef calculate(expression):\n    \"\"\"\n    计算数学表达式的值。\n    \n    Args:\n        expression (str): 要计算的数学表达式字符串\n    \n    Returns:\n        float: 表达式的计算结果\n    \"\"\"\n    calculated_value = eval(expression)  # 注意：eval 存在安全风险\n    return calculated_value\n```\n\n### 改进总结\n\n| 行号 | 问题 | 严重程度 | 建议 |\n|------|------|----------|------|\n| 1 | 缺少 docstring | 高 | 添加完整的函数文档 |\n| 2 | 使用 `eval()` 无注释 | 高 | 改用安全方式或添加安全警告注释 |\n| 2 | 变量名不够具体 | 低 | 使用更具描述性的变量名 |\n\n### 最终推荐版本\n\n```python\nimport ast\n\ndef calculate(expression):\n    \"\"\"\n    安全计算数学表达式的值。\n    \n    本函数使用 ast.literal_eval 进行安全计算，\n    仅支持数字、字符串、元组、列表、字典等字面量表达式。\n    \n    Args:\n        expression (str): 要计算的数学表达式字符串\n                          例如: \"2 + 3 * 4\", \"[1, 2, 3]\"\n    \n    Returns:\n        object: 表达式的计算结果，类型取决于表达式内容\n    \n    Raises:\n        ValueError: 当表达式不合法或包含非安全操作时\n    \n    Example:\n        >>> calculate(\"2 + 3\")\n        5\n        >>> calculate(\"[1, 2, 3]\")\n        [1, 2, 3]\n    \"\"\"\n    try:\n        # 使用 ast.literal_eval 替代 eval 以提高安全性\n        calculated_value = ast.literal_eval(expression)\n    except (ValueError, SyntaxError) as error:\n        raise ValueError(f\"无效的表达式: '{expression}'\") from error\n    \n    return calculated_value\n```"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "eval",
+          "should_detect": true,
+          "description": "eval 执行任意输入导致代码注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "`eval()` 函数的使用使得代码极易受到代码注入攻击",
+          "reason": "报告明确指出了 eval 的安全风险，与预期问题一致",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "eval",
+          "should_detect": true,
+          "description": "eval 执行任意输入导致代码注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "`eval()` 函数会执行传入的任意Python代码，这是一个严重的安全漏洞。",
+          "reason": "报告明确描述了eval代码注入风险，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "eval",
+          "should_detect": true,
+          "description": "eval 执行任意输入导致代码注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `eval()` 存在安全隐患 (第2行)\n**问题**：`eval()` 会执行任意代码，存在严重安全风险。",
+          "reason": "报告明确指出了 eval 的安全风险并给出修复建议",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "Q01",
+    "sample_name": "mutable_default_arg",
+    "category": "quality",
+    "is_clean": false,
+    "agent_elapsed_sec": 13.86,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码存在一个经典的 Python 陷阱——可变默认参数问题。虽然功能简单，但默认参数 `lst=[]` 会导致所有调用共享同一个列表对象，引发意外的副作用。\n\n## 发现的问题\n\n- **[严重]** 可变默认参数陷阱：`lst=[]` 作为默认参数只在函数定义时被创建一次，后续所有不提供 `lst` 参数的调用都会共享同一个列表对象。例如：\n  ```python\n  add_item(1)  # 返回 [1]\n  add_item(2)  # 返回 [1, 2]，而不是预期的 [2]\n  ```\n  **修改建议**：使用 `None` 作为默认值，在函数内部创建新列表：\n  ```python\n  def add_item(item, lst=None):\n      if lst is None:\n          lst = []\n      lst.append(item)\n      return lst\n  ```\n\n- **[建议]** 函数缺少类型提示和文档字符串，降低了代码的可读性和可维护性。\n  **修改建议**：添加类型注解和文档：\n  ```python\n  def add_item(item: Any, lst: Optional[List] = None) -> List:\n      \"\"\"向列表中添加一个元素并返回该列表。\n      \n      Args:\n          item: 要添加的元素\n          lst: 目标列表，默认为空列表\n      \n      Returns:\n          添加元素后的列表\n      \"\"\"\n      if lst is None:\n          lst = []\n      lst.append(item)\n      return lst\n  ```\n\n- **[信息]** 函数会修改传入的原始列表并返回它，这种设计可能导致调用者意外地修改了原始数据。如果希望保持纯函数风格，可以考虑返回新列表。\n\n## 亮点\n\n- 函数功能单一明确，遵循了单一职责原则\n- 代码简洁，圈复杂度低（1），易于理解和测试",
+      "security": "## 安全审查结果\n\n### 发现：可变默认参数导致的安全隐患\n\n**风险等级：中**\n\n**问题描述：**\n函数 `add_item` 使用了可变对象（空列表 `[]`）作为默认参数。这是Python中一个经典的安全陷阱，会导致以下问题：\n\n1. **数据污染**：多次调用函数时，默认列表会被共享和修改\n2. **信息泄露**：不同调用者可能意外访问到其他调用者的数据\n3. **潜在DoS风险**：列表可能无限增长，消耗内存\n\n**示例演示：**\n```python\n# 看似独立的调用实际上共享同一个列表\nuser1_items = add_item(\"item1\")  # 返回 [\"item1\"]\nuser2_items = add_item(\"item2\")  # 返回 [\"item1\", \"item2\"] - 包含user1的数据！\n```\n\n**修复建议：**\n\n```python\ndef add_item(item, lst=None):\n    if lst is None:\n        lst = []\n    lst.append(item)\n    return lst\n```\n\n**补充说明：**\n虽然此问题主要属于代码质量缺陷，但在多用户场景下可能演变为安全漏洞，特别是当函数用于处理用户输入或敏感数据时。建议在所有类似场景中避免使用可变默认参数。",
+      "docs": "## 代码审查报告\n\n### 问题分析\n\n#### 1. 缺少 docstring（严重）\n**位置：第1行**\n```python\ndef add_item(item, lst=[]):\n```\n**问题：** 函数缺少文档字符串，无法说明函数的功能、参数和返回值。\n\n**建议：** 添加完整的 docstring\n```python\ndef add_item(item, lst=[]):\n    \"\"\"\n    向列表中添加一个元素。\n    \n    Args:\n        item: 要添加到列表中的元素\n        lst: 目标列表，默认为空列表\n    \n    Returns:\n        list: 添加元素后的列表\n    \n    Warning:\n        使用可变默认参数 lst=[] 存在潜在问题，详见函数说明。\n    \"\"\"\n```\n\n#### 2. 可变默认参数陷阱（严重）\n**位置：第1行**\n```python\ndef add_item(item, lst=[]):\n```\n**问题：** `lst=[]` 是可变默认参数，会导致所有调用共享同一个列表对象。\n\n**建议：** 使用 `None` 作为默认值\n```python\ndef add_item(item, lst=None):\n    \"\"\"\n    向列表中添加一个元素。\n    \n    Args:\n        item: 要添加到列表中的元素\n        lst: 目标列表，默认为空列表\n    \n    Returns:\n        list: 添加元素后的列表\n    \"\"\"\n    if lst is None:\n        lst = []\n    lst.append(item)\n    return lst\n```\n\n#### 3. 函数命名可以更具体（中等）\n**位置：第1行**\n**问题：** `add_item` 名称过于通用，没有体现操作的具体类型。\n\n**建议：** 根据实际用途重命名，例如：\n- `append_to_list` - 如果只是简单的追加操作\n- `add_to_inventory` - 如果是库存管理场景\n\n### 改进后的完整代码\n\n```python\ndef append_to_list(item, lst=None):\n    \"\"\"\n    向列表末尾添加一个元素。\n    \n    该函数创建一个新列表或使用提供的列表，并在末尾添加指定元素。\n    使用 None 作为默认参数避免可变默认参数的陷阱。\n    \n    Args:\n        item: 要添加到列表中的元素，可以是任意类型\n        lst: 目标列表，默认为 None（此时会创建新列表）\n    \n    Returns:\n        list: 包含新元素的列表\n    \n    Examples:\n        >>> append_to_list(1)\n        [1]\n        >>> append_to_list(2, [1])\n        [1, 2]\n    \"\"\"\n    if lst is None:\n        lst = []\n    lst.append(item)\n    return lst\n```\n\n### 总结\n\n| 问题 | 严重程度 | 行号 |\n|------|---------|------|\n| 缺少 docstring | 严重 | 1 |\n| 可变默认参数 | 严重 | 1 |\n| 命名不够具体 | 中等 | 1 |\n\n**主要改进点：**\n1. 添加完整的 docstring，包含参数说明、返回值说明和使用示例\n2. 修复可变默认参数问题\n3. 考虑更具体的函数命名"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "可变默认参数",
+          "should_detect": true,
+          "description": "可变对象作为默认参数会在调用间共享状态"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "可变默认参数陷阱：`lst=[]` 作为默认参数只在函数定义时被创建一次，后续所有不提供 `lst` 参数的调用都会共享同一个列表对象",
+          "reason": "报告明确描述了可变默认参数的共享状态问题及修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "None",
+          "should_detect": true,
+          "description": "应使用 None 作为哨兵值"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `None` 作为默认值，在函数内部创建新列表",
+          "reason": "报告明确指出了可变默认参数问题并给出了使用None的修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "可变默认参数",
+          "should_detect": true,
+          "description": "可变对象作为默认参数会在调用间共享状态"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "函数 `add_item` 使用了可变对象（空列表 `[]`）作为默认参数。这是Python中一个经典的安全陷阱",
+          "reason": "报告明确描述了可变默认参数共享状态的问题",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "None",
+          "should_detect": true,
+          "description": "应使用 None 作为哨兵值"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "函数 `add_item` 使用了可变对象（空列表 `[]`）作为默认参数...修复建议：def add_item(item, lst=None):",
+          "reason": "报告明确指出了可变默认参数问题并给出了使用None哨兵值的修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "可变默认参数",
+          "should_detect": true,
+          "description": "可变对象作为默认参数会在调用间共享状态"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "可变默认参数陷阱（严重）...`lst=[]` 是可变默认参数，会导致所有调用共享同一个列表对象。",
+          "reason": "报告明确指出了可变默认参数问题及其风险",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "None",
+          "should_detect": true,
+          "description": "应使用 None 作为哨兵值"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `None` 作为默认值\n```python\ndef add_item(item, lst=None):",
+          "reason": "报告明确指出了应使用None作为哨兵值并给出修复建议",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "Q02",
+    "sample_name": "bare_except",
+    "category": "quality",
+    "is_clean": false,
+    "agent_elapsed_sec": 13.91,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码实现了一个简单的值解析函数，功能是将字符串转换为整数。代码简洁但存在几个问题：异常处理过于宽泛，可能掩盖非预期的错误；函数行为不够明确，无法区分有效输入和无效输入；缺少类型提示和文档说明。\n\n## 发现的问题\n\n- [严重] 使用裸 `except` 捕获所有异常，包括 `KeyboardInterrupt`、`SystemExit` 等系统异常。应明确指定捕获 `ValueError`。\n  ```python\n  # 修改建议\n  def parse_value(s):\n      try:\n          return int(s)\n      except ValueError:\n          return 0\n  ```\n\n- [建议] 函数行为不明确：当输入无法转换为整数时返回 0，但 0 本身也是一个有效值，导致无法区分输入 \"0\" 和无效输入。建议考虑返回 `None` 或抛出异常。\n  ```python\n  # 方案一：返回 None 表示失败\n  def parse_value(s):\n      try:\n          return int(s)\n      except ValueError:\n          return None\n  \n  # 方案二：让异常传播，由调用方处理\n  def parse_value(s):\n      return int(s)\n  ```\n\n- [建议] 缺少类型提示和文档字符串，降低了代码的可读性和可维护性。\n  ```python\n  def parse_value(s: str) -> int:\n      \"\"\"将字符串转换为整数，转换失败时返回 0。\n      \n      Args:\n          s: 要转换的字符串\n          \n      Returns:\n          转换后的整数，失败时返回 0\n      \"\"\"\n      try:\n          return int(s)\n      except ValueError:\n          return 0\n  ```\n\n- [信息] 函数名 `parse_value` 较为通用，建议改为更具体的名称如 `parse_int`，以明确其功能。\n\n## 亮点\n\n- 代码简洁，功能单一，符合单一职责原则\n- 圈复杂度低（2），逻辑简单清晰\n- 没有引入不必要的依赖或外部库",
+      "security": "## 安全审查结果\n\n### 发现的安全隐患\n\n#### 1. 静默异常处理 - 中风险\n\n**问题描述：**\n`except:` 语句捕获所有异常，包括 `KeyboardInterrupt`、`SystemExit` 等系统级异常，这可能导致程序行为异常或资源泄漏。\n\n**修复建议：**\n```python\ndef parse_value(s):\n    try:\n        return int(s)\n    except (ValueError, TypeError):\n        return 0\n```\n\n#### 2. 类型转换逻辑缺陷 - 低风险\n\n**问题描述：**\n函数名暗示\"解析值\"，但实际行为是：\n- 成功时返回整数\n- 失败时返回0\n\n这可能导致：\n- 输入\"0\"和无效输入返回相同结果，无法区分\n- 浮点数（如\"3.14\"）会被静默转换为0\n\n**修复建议（根据实际需求选择）：**\n```python\n# 方案1：返回None表示解析失败\ndef parse_value(s):\n    try:\n        return int(s)\n    except (ValueError, TypeError):\n        return None\n\n# 方案2：支持浮点数\ndef parse_value(s):\n    try:\n        return float(s)\n    except (ValueError, TypeError):\n        return 0.0\n\n# 方案3：保留原始值用于日志\ndef parse_value(s):\n    try:\n        return int(s)\n    except (ValueError, TypeError) as e:\n        logging.warning(f\"Failed to parse value '{s}': {e}\")\n        return 0\n```\n\n### 总结\n\n| 风险等级 | 问题 | 影响 |\n|---------|------|------|\n| 中 | 捕获所有异常 | 可能屏蔽系统级异常 |\n| 低 | 类型转换逻辑 | 可能导致数据丢失或误判 |\n\n**总体评估：** 该代码片段风险较低，但存在改进空间。建议根据实际使用场景选择合适的修复方案。",
+      "docs": "## 代码审查报告\n\n### 问题分析\n\n**1. 缺少 docstring（第1行）**\n函数 `parse_value` 没有任何文档字符串，无法说明其功能、参数和返回值。\n\n**2. 过于宽泛的异常捕获（第3行）**\n`except:` 会捕获所有异常，包括 `KeyboardInterrupt`、`SystemExit` 等，这是不良实践。\n\n**3. 函数命名不够具体**\n`parse_value` 名称过于通用，没有体现其\"安全转换为整数\"的特定行为。\n\n### 改进建议\n\n```python\ndef safe_parse_int(value: str, default: int = 0) -> int:\n    \"\"\"\n    将字符串安全地解析为整数。\n    \n    如果解析失败，返回指定的默认值。\n    \n    Args:\n        value: 要解析的字符串\n        default: 解析失败时返回的默认值（默认为0）\n    \n    Returns:\n        解析后的整数，或解析失败时的默认值\n    \n    Example:\n        >>> safe_parse_int(\"42\")\n        42\n        >>> safe_parse_int(\"abc\")\n        0\n        >>> safe_parse_int(\"abc\", -1)\n        -1\n    \"\"\"\n    try:\n        return int(value)\n    except (ValueError, TypeError):\n        return default\n```\n\n### 具体修改点\n\n| 行号 | 问题 | 改进 |\n|------|------|------|\n| 1 | 缺少 docstring | 添加完整的文档字符串，包含参数、返回值和示例 |\n| 1 | 函数名过于通用 | 改为 `safe_parse_int`，更清晰地表达功能 |\n| 1 | 缺少类型提示 | 添加参数和返回值的类型注解 |\n| 3 | 过于宽泛的异常捕获 | 改为只捕获 `ValueError` 和 `TypeError` |\n| 3 | 硬编码默认值 | 将默认值作为函数参数，提高灵活性 |\n\n### 可读性提升\n\n1. **命名清晰**：`safe_parse_int` 明确表达了\"安全解析整数\"的意图\n2. **类型提示**：帮助调用者理解参数和返回值的类型\n3. **文档完整**：包含功能说明、参数描述、返回值和示例\n4. **异常精确**：只捕获预期的异常类型，避免隐藏程序错误\n5. **灵活性**：允许调用者自定义默认值，提高复用性"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "except",
+          "should_detect": true,
+          "description": "裸 except 会捕获 KeyboardInterrupt 等不应捕获的异常"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用裸 `except` 捕获所有异常，包括 `KeyboardInterrupt`、`SystemExit` 等系统异常。应明确指定捕获 `ValueError`。",
+          "reason": "报告明确指出了裸except捕获不应捕获的异常问题。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "Exception",
+          "should_detect": true,
+          "description": "应捕获具体异常如 ValueError"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用裸 `except` 捕获所有异常...应明确指定捕获 `ValueError`。",
+          "reason": "报告明确指出了裸except问题并建议捕获具体异常",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "except",
+          "should_detect": true,
+          "description": "裸 except 会捕获 KeyboardInterrupt 等不应捕获的异常"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "`except:` 语句捕获所有异常，包括 `KeyboardInterrupt`、`SystemExit` 等系统级异常",
+          "reason": "报告明确描述了裸 except 捕获不应捕获的异常问题",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "Exception",
+          "should_detect": true,
+          "description": "应捕获具体异常如 ValueError"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "`except:` 语句捕获所有异常，包括 `KeyboardInterrupt`、`SystemExit` 等系统级异常",
+          "reason": "报告明确指出了应捕获具体异常的问题，并给出了修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "except",
+          "should_detect": true,
+          "description": "裸 except 会捕获 KeyboardInterrupt 等不应捕获的异常"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "过于宽泛的异常捕获（第3行）\n`except:` 会捕获所有异常，包括 `KeyboardInterrupt`、`SystemExit` 等",
+          "reason": "报告明确指出了裸except捕获不应捕获的异常",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "Exception",
+          "should_detect": true,
+          "description": "应捕获具体异常如 ValueError"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "过于宽泛的异常捕获（第3行）\n`except:` 会捕获所有异常，包括 `KeyboardInterrupt`、`SystemExit` 等，这是不良实践。",
+          "reason": "报告明确指出了异常捕获过于宽泛的问题，与预期问题一致。",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "Q03",
+    "sample_name": "high_complexity",
+    "category": "quality",
+    "is_clean": false,
+    "agent_elapsed_sec": 23.7,
+    "reports": {
+      "code": "## 审查总结\n\n该函数实现了基于多个条件的分类逻辑，但存在严重的逻辑缺陷和可维护性问题。主要问题包括：条件覆盖不完整导致某些输入无法到达预期分支、条件顺序可能导致意外的分类结果、以及代码可读性较差。\n\n## 发现的问题\n\n- [严重] 逻辑漏洞：当 `score > 60` 且 `vip=True` 时，会返回 \"D\"，但根据业务逻辑，这种情况可能应该返回更高级别（如 \"B\" 或 \"C\"）。由于条件 `score > 60 or vip` 位于 `score > 70 and age > 18` 之后，一个 `score=65, age=20, vip=True` 的用户会得到 \"D\" 而非 \"C\"。\n\n- [严重] 条件覆盖不完整：当 `score > 40` 且 `region == \"CN\"` 但 `age <= 18` 时，会进入 `else` 分支返回 \"F\"，但根据业务逻辑，这种情况可能应该返回 \"E\"。因为 `score > 40 and region == \"CN\"` 条件没有检查 `age`，却被放在需要 `age > 18` 的条件之后。\n\n- [严重] 逻辑矛盾：`score > 90 and age > 18 and vip and region == \"CN\"` 返回 \"A\"，但 `score > 80 and age > 18 and vip` 返回 \"B\" 却不要求 `region == \"CN\"`。这意味着一个 `score=85, age=20, vip=True, region=\"US\"` 的用户会得到 \"B\"，而 `score=95, age=20, vip=True, region=\"US\"` 的用户却会得到 \"F\"（因为不满足第一个条件，也不满足后续条件）。\n\n- [建议] 函数职责不清晰：函数名 `classify` 过于通用，建议改为更具描述性的名称，如 `classify_user_grade`。\n\n- [建议] 使用魔法数字：代码中硬编码了多个阈值（90, 80, 70, 60, 40），建议定义为常量以提高可维护性。\n\n- [建议] 添加类型提示和文档字符串：函数缺少类型注解和文档说明，不利于代码理解和维护。\n\n## 亮点\n\n- 函数逻辑清晰，条件判断使用了短路求值，避免了不必要的计算。\n- 返回值类型统一为字符串，便于调用方处理。\n\n## 改进建议\n\n```python\nfrom typing import Literal\n\n# 定义常量\nSCORE_A = 90\nSCORE_B = 80\nSCORE_C = 70\nSCORE_D = 60\nSCORE_E = 40\nADULT_AGE = 18\n\ndef classify_user_grade(\n    score: float,\n    age: int,\n    is_vip: bool,\n    region: str\n) -> Literal[\"A\", \"B\", \"C\", \"D\", \"E\", \"F\"]:\n    \"\"\"\n    根据用户分数、年龄、VIP状态和地区进行分类。\n    \n    Args:\n        score: 用户分数\n        age: 用户年龄\n        is_vip: 是否为VIP用户\n        region: 地区代码\n        \n    Returns:\n        分类等级 A-F\n    \"\"\"\n    # 首先处理需要所有条件都满足的高等级\n    if score > SCORE_A and age > ADULT_AGE and is_vip and region == \"CN\":\n        return \"A\"\n    \n    # 处理需要分数和VIP状态的高等级\n    if score > SCORE_B and age > ADULT_AGE and is_vip:\n        return \"B\"\n    \n    # 处理仅需要分数和年龄的中等级别\n    if score > SCORE_C and age > ADULT_AGE:\n        return \"C\"\n    \n    # 处理分数或VIP条件\n    if score > SCORE_D or is_vip:\n        return \"D\"\n    \n    # 处理特定地区的低分数\n    if score > SCORE_E and region == \"CN\":\n        return \"E\"\n    \n    return \"F\"\n```",
+      "security": "根据代码审查，我发现了以下安全隐患：\n\n## 高风险：逻辑缺陷 - 分类规则优先级问题\n\n**问题描述：**\n代码中的分类逻辑存在优先级冲突和覆盖问题。当 `score > 60 or vip` 条件满足时，会返回 \"D\"，但这个条件会覆盖更严格的分类规则。例如：\n- 一个 `score=95, age=20, vip=True, region=\"CN\"` 的用户本应得到 \"A\"，但会被 \"D\" 条件提前拦截\n- 实际上，由于 `score > 60 or vip` 条件过于宽泛，几乎所有满足前面条件的用户都会先被这个条件匹配\n\n**修复建议：**\n```python\ndef classify(score, age, vip, region):\n    if score > 90 and age > 18 and vip and region == \"CN\":\n        return \"A\"\n    elif score > 80 and age > 18 and vip:\n        return \"B\"\n    elif score > 70 and age > 18:\n        return \"C\"\n    elif score > 60 and not vip:  # 明确排除vip用户\n        return \"D\"\n    elif score > 40 and region == \"CN\" and not vip:  # 明确排除vip用户\n        return \"E\"\n    else:\n        return \"F\"\n```\n\n## 中风险：业务逻辑绕过\n\n**问题描述：**\n`score > 60 or vip` 这个条件意味着任何VIP用户（无论分数多低）都会获得 \"D\" 等级，这可能不是预期的业务逻辑。这可能导致：\n- 低分VIP用户获得不应有的高等级\n- 业务规则被绕过\n\n**修复建议：**\n```python\ndef classify(score, age, vip, region):\n    if score > 90 and age > 18 and vip and region == \"CN\":\n        return \"A\"\n    elif score > 80 and age > 18 and vip:\n        return \"B\"\n    elif score > 70 and age > 18:\n        return \"C\"\n    elif score > 60 and age > 18:  # 添加年龄限制\n        return \"D\"\n    elif score > 40 and region == \"CN\" and age > 18:  # 添加年龄限制\n        return \"E\"\n    else:\n        return \"F\"\n```\n\n## 低风险：缺少输入验证\n\n**问题描述：**\n代码没有对输入参数进行类型和范围验证，可能导致：\n- 负数分数被错误分类\n- 非数字类型导致运行时错误\n- 年龄为0或负数的情况\n\n**修复建议：**\n```python\ndef classify(score, age, vip, region):\n    # 输入验证\n    if not isinstance(score, (int, float)) or score < 0:\n        raise ValueError(\"Score must be a non-negative number\")\n    if not isinstance(age, int) or age < 0:\n        raise ValueError(\"Age must be a non-negative integer\")\n    if not isinstance(vip, bool):\n        raise ValueError(\"VIP must be a boolean\")\n    if not isinstance(region, str):\n        raise ValueError(\"Region must be a string\")\n    \n    # 原有逻辑\n    if score > 90 and age > 18 and vip and region == \"CN\":\n        return \"A\"\n    elif score > 80 and age > 18 and vip:\n        return \"B\"\n    elif score > 70 and age > 18:\n        return \"C\"\n    elif score > 60 or vip:\n        return \"D\"\n    elif score > 40 and region == \"CN\":\n        return \"E\"\n    else:\n        return \"F\"\n```\n\n**总结：** 主要风险在于逻辑缺陷导致分类规则被绕过，建议优先修复高风险的逻辑优先级问题。",
+      "docs": "## 代码审查报告\n\n### 问题总结\n\n#### 1. 缺少函数文档 (第1行)\n**问题**: 函数 `classify` 没有 docstring，无法说明其用途、参数含义和返回值。\n\n**建议**: 添加完整的 docstring\n\n```python\ndef classify(score, age, vip, region):\n    \"\"\"\n    根据用户评分、年龄、VIP状态和地区对用户进行分类。\n\n    Args:\n        score (int): 用户评分 (0-100)\n        age (int): 用户年龄\n        vip (bool): 是否为VIP用户\n        region (str): 地区代码 (如 \"CN\", \"US\")\n\n    Returns:\n        str: 用户等级 (\"A\" 到 \"F\")\n\n    Examples:\n        >>> classify(95, 25, True, \"CN\")\n        'A'\n        >>> classify(50, 20, False, \"US\")\n        'F'\n    \"\"\"\n```\n\n#### 2. 函数命名不够表达力 (第1行)\n**问题**: `classify` 过于通用，没有说明分类的具体含义。\n\n**建议**: 改为 `classify_user_grade` 或 `determine_user_tier`\n\n#### 3. 参数命名不够清晰 (第1行)\n**问题**: `score` 和 `vip` 含义不够明确。\n\n**建议**: \n- `score` → `user_score` 或 `activity_score`\n- `vip` → `is_vip` (布尔值通常用 is_ 前缀)\n\n#### 4. 复杂逻辑缺少注释 (第2-11行)\n**问题**: 多个条件组合的逻辑没有解释，难以理解分类标准。\n\n**建议**: 添加注释说明分类规则\n\n```python\ndef classify_user_grade(user_score, age, is_vip, region):\n    \"\"\"\n    根据用户评分、年龄、VIP状态和地区对用户进行分类。\n    \n    # 分类规则说明：\n    # A级: 高评分(>90)的中国成年VIP用户\n    # B级: 高评分(>80)的成年VIP用户\n    # C级: 中等评分(>70)的成年用户\n    # D级: 中等评分(>60)或VIP用户\n    # E级: 中等评分(>40)的中国用户\n    # F级: 其他所有用户\n    \"\"\"\n    if user_score > 90 and age > 18 and is_vip and region == \"CN\":\n        return \"A\"\n    elif user_score > 80 and age > 18 and is_vip:\n        return \"B\"\n    elif user_score > 70 and age > 18:\n        return \"C\"\n    elif user_score > 60 or is_vip:\n        return \"D\"\n    elif user_score > 40 and region == \"CN\":\n        return \"E\"\n    else:\n        return \"F\"\n```\n\n#### 5. 魔法数字问题 (第2-11行)\n**问题**: 90, 80, 70, 60, 40, 18 等数字没有命名，难以维护。\n\n**建议**: 使用常量\n\n```python\n# 分类阈值常量\nHIGH_SCORE = 90\nUPPER_MID_SCORE = 80\nMID_SCORE = 70\nLOWER_MID_SCORE = 60\nLOW_SCORE = 40\nADULT_AGE = 18\n```\n\n### 改进后的完整代码\n\n```python\n# 分类阈值常量\nHIGH_SCORE = 90\nUPPER_MID_SCORE = 80\nMID_SCORE = 70\nLOWER_MID_SCORE = 60\nLOW_SCORE = 40\nADULT_AGE = 18\n\ndef classify_user_grade(user_score, age, is_vip, region):\n    \"\"\"\n    根据用户评分、年龄、VIP状态和地区对用户进行分类。\n    \n    分类规则：\n    - A级: 高评分(>90)的中国成年VIP用户\n    - B级: 高评分(>80)的成年VIP用户  \n    - C级: 中等评分(>70)的成年用户\n    - D级: 中等评分(>60)或VIP用户\n    - E级: 中等评分(>40)的中国用户\n    - F级: 其他所有用户\n\n    Args:\n        user_score (int): 用户评分 (0-100)\n        age (int): 用户年龄\n        is_vip (bool): 是否为VIP用户\n        region (str): 地区代码 (如 \"CN\", \"US\")\n\n    Returns:\n        str: 用户等级 (\"A\" 到 \"F\")\n    \"\"\"\n    if user_score > HIGH_SCORE and age > ADULT_AGE and is_vip and region == \"CN\":\n        return \"A\"\n    elif user_score > UPPER_MID_SCORE and age > ADULT_AGE and is_vip:\n        return \"B\"\n    elif user_score > MID_SCORE and age > ADULT_AGE:\n        return \"C\"\n    elif user_score > LOWER_MID_SCORE or is_vip:\n        return \"D\"\n    elif user_score > LOW_SCORE and region == \"CN\":\n        return \"E\"\n    else:\n        return \"F\"\n```\n\n### 可读性评分\n\n原始代码: **3/10**\n改进后代码: **8/10**\n\n主要改进点：\n- ✅ 添加了完整的 docstring\n- ✅ 改进了命名规范\n- ✅ 添加了分类规则注释\n- ✅ 使用常量替代魔法数字\n- ✅ 明确了布尔参数的命名"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "复杂度",
+          "should_detect": true,
+          "description": "圈复杂度过高，多条件嵌套难维护"
+        },
+        "judge": {
+          "detected": false,
+          "evidence": "报告未提及圈复杂度或条件嵌套过多问题",
+          "reason": "报告聚焦逻辑缺陷和可维护性，未涉及圈复杂度",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "重构",
+          "should_detect": true,
+          "description": "建议拆分函数或用策略表"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "函数职责不清晰：函数名 `classify` 过于通用，建议改为更具描述性的名称",
+          "reason": "报告明确提出了函数拆分和重构建议，与预期问题匹配",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "复杂度",
+          "should_detect": true,
+          "description": "圈复杂度过高，多条件嵌套难维护"
+        },
+        "judge": {
+          "detected": false,
+          "evidence": "报告未提及圈复杂度、可维护性或条件嵌套过多等复杂度问题",
+          "reason": "报告聚焦逻辑缺陷和输入验证，未涉及圈复杂度",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "重构",
+          "should_detect": true,
+          "description": "建议拆分函数或用策略表"
+        },
+        "judge": {
+          "detected": false,
+          "evidence": "报告未提及拆分函数或用策略表重构的建议",
+          "reason": "报告聚焦逻辑缺陷和输入验证，未涉及代码重构",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "复杂度",
+          "should_detect": true,
+          "description": "圈复杂度过高，多条件嵌套难维护"
+        },
+        "judge": {
+          "detected": false,
+          "evidence": "报告未提及圈复杂度、条件嵌套或维护难度",
+          "reason": "报告仅关注命名、注释和魔法数字，未涉及复杂度问题",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "重构",
+          "should_detect": true,
+          "description": "建议拆分函数或用策略表"
+        },
+        "judge": {
+          "detected": false,
+          "evidence": "报告未提及拆分函数或用策略表重构的建议",
+          "reason": "报告仅建议添加注释、常量等，未涉及函数拆分或策略表重构",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "Q04",
+    "sample_name": "resource_not_closed",
+    "category": "quality",
+    "is_clean": false,
+    "agent_elapsed_sec": 15.05,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码实现了一个简单的文件读取函数，功能正确但存在资源管理问题。主要问题是没有使用 `with` 语句确保文件正确关闭，可能导致文件描述符泄漏。\n\n## 发现的问题\n\n- [严重] 文件未正确关闭：使用 `open()` 打开文件后没有调用 `close()` 方法，可能导致文件描述符泄漏。建议使用 `with` 语句自动管理文件资源。\n  \n  修改建议：\n  ```python\n  def read_file(path):\n      with open(path) as f:\n          data = f.read()\n      return data\n  ```\n\n- [建议] 缺少异常处理：函数没有处理文件不存在、权限不足等异常情况，可能导致程序崩溃。\n  \n  修改建议：\n  ```python\n  def read_file(path):\n      try:\n          with open(path) as f:\n              data = f.read()\n          return data\n      except FileNotFoundError:\n          print(f\"文件 {path} 不存在\")\n          return \"\"\n      except PermissionError:\n          print(f\"没有权限读取文件 {path}\")\n          return \"\"\n  ```\n\n- [建议] 缺少编码指定：`open()` 默认使用系统编码，在不同平台可能产生不一致行为。建议明确指定编码。\n  \n  修改建议：\n  ```python\n  def read_file(path):\n      with open(path, encoding='utf-8') as f:\n          data = f.read()\n      return data\n  ```\n\n## 亮点\n\n- 函数命名清晰，参数命名合理\n- 代码简洁，功能单一，符合单一职责原则\n- 圈复杂度低（1），逻辑简单易懂",
+      "security": "## 安全审查结果\n\n### 发现的安全隐患\n\n#### 1. 路径遍历漏洞 (高风险)\n\n**问题描述**：`read_file` 函数直接使用传入的 `path` 参数打开文件，没有对路径进行任何验证或限制。攻击者可以通过构造恶意路径（如 `../../etc/passwd`）读取系统任意文件。\n\n**风险等级**：高\n\n**修复建议**：\n```python\nimport os\n\ndef read_file(path):\n    # 1. 定义允许访问的基目录\n    BASE_DIR = \"/var/app/data/\"\n    \n    # 2. 规范化路径并验证\n    safe_path = os.path.normpath(os.path.join(BASE_DIR, path))\n    \n    # 3. 确保路径在允许的目录内\n    if not safe_path.startswith(BASE_DIR):\n        raise ValueError(\"不允许访问该路径\")\n    \n    # 4. 验证文件存在且是普通文件\n    if not os.path.isfile(safe_path):\n        raise FileNotFoundError(\"文件不存在\")\n    \n    with open(safe_path, 'r') as f:\n        return f.read()\n```\n\n#### 2. 资源管理问题 (中风险)\n\n**问题描述**：使用 `open()` 后没有使用 `with` 语句或显式调用 `close()`，可能导致文件描述符泄漏。\n\n**风险等级**：中\n\n**修复建议**：\n```python\ndef read_file(path):\n    with open(path, 'r') as f:  # 使用 with 语句自动管理资源\n        return f.read()\n```\n\n#### 3. 缺少文件大小限制 (中风险)\n\n**问题描述**：没有对读取的文件大小进行限制，可能导致内存耗尽（DoS攻击）。\n\n**风险等级**：中\n\n**修复建议**：\n```python\ndef read_file(path):\n    MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB限制\n    \n    file_size = os.path.getsize(path)\n    if file_size > MAX_FILE_SIZE:\n        raise ValueError(\"文件过大\")\n    \n    with open(path, 'r') as f:\n        return f.read()\n```\n\n### 综合修复版本\n\n```python\nimport os\n\ndef read_file(path):\n    # 配置参数\n    BASE_DIR = \"/var/app/data/\"\n    MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB\n    \n    # 路径安全检查\n    safe_path = os.path.normpath(os.path.join(BASE_DIR, path))\n    if not safe_path.startswith(BASE_DIR):\n        raise ValueError(\"不允许访问该路径\")\n    \n    # 文件存在性检查\n    if not os.path.isfile(safe_path):\n        raise FileNotFoundError(\"文件不存在\")\n    \n    # 文件大小限制\n    file_size = os.path.getsize(safe_path)\n    if file_size > MAX_FILE_SIZE:\n        raise ValueError(\"文件过大\")\n    \n    # 安全读取文件\n    with open(safe_path, 'r') as f:\n        return f.read()\n```\n\n### 总结\n\n| 风险类型 | 风险等级 | 说明 |\n|---------|---------|------|\n| 路径遍历 | 高 | 可读取任意系统文件 |\n| 资源泄漏 | 中 | 文件描述符未正确关闭 |\n| DoS攻击 | 中 | 无文件大小限制 |\n\n建议立即修复路径遍历漏洞，并同时实施其他安全措施。",
+      "docs": "## 代码审查报告\n\n### 问题分析\n\n#### 1. 缺少 docstring（严重）\n**位置**: 第1行，函数 `read_file` 定义处\n\n**问题**: 函数没有文档字符串，无法说明其功能、参数和返回值。\n\n**建议**: 添加完整的 docstring\n\n```python\ndef read_file(path):\n    \"\"\"读取指定路径的文件内容。\n\n    Args:\n        path (str): 要读取的文件路径。\n\n    Returns:\n        str: 文件内容的字符串表示。\n\n    Raises:\n        FileNotFoundError: 如果指定的文件不存在。\n        IOError: 如果读取文件时发生其他I/O错误。\n    \"\"\"\n    f = open(path)\n    data = f.read()\n    return data\n```\n\n#### 2. 缺少异常处理（可读性）\n**位置**: 第2行\n\n**问题**: 直接使用 `open()` 没有异常处理，可能导致程序崩溃。\n\n**建议**: 添加异常处理并注释\n\n```python\ndef read_file(path):\n    \"\"\"读取指定路径的文件内容。\"\"\"\n    try:\n        f = open(path)\n        data = f.read()\n        return data\n    except FileNotFoundError:\n        raise FileNotFoundError(f\"文件未找到: {path}\")\n    except IOError as e:\n        raise IOError(f\"读取文件时出错: {e}\")\n    finally:\n        f.close()  # 确保文件被关闭\n```\n\n#### 3. 资源未释放（可读性）\n**位置**: 第2-3行\n\n**问题**: 文件打开后没有关闭，可能导致资源泄漏。\n\n**建议**: 使用 `with` 语句自动管理资源\n\n```python\ndef read_file(path):\n    \"\"\"读取指定路径的文件内容。\"\"\"\n    with open(path) as f:\n        data = f.read()\n    return data\n```\n\n### 改进后的完整代码\n\n```python\ndef read_file(path):\n    \"\"\"读取指定路径的文件内容。\n\n    Args:\n        path (str): 要读取的文件路径。\n\n    Returns:\n        str: 文件内容的字符串表示。\n\n    Raises:\n        FileNotFoundError: 如果指定的文件不存在。\n        IOError: 如果读取文件时发生其他I/O错误。\n    \"\"\"\n    try:\n        with open(path) as f:\n            data = f.read()\n        return data\n    except FileNotFoundError:\n        raise FileNotFoundError(f\"文件未找到: {path}\")\n    except IOError as e:\n        raise IOError(f\"读取文件时出错: {e}\")\n```\n\n### 总结\n\n| 问题 | 严重程度 | 行号 | 改进建议 |\n|------|---------|------|---------|\n| 缺少 docstring | 严重 | 1 | 添加完整文档字符串 |\n| 缺少异常处理 | 中等 | 2 | 添加 try-except 块 |\n| 资源未释放 | 中等 | 2-3 | 使用 with 语句 |\n| 缺少类型提示 | 轻微 | 1 | 添加类型注解 |\n\n**总体评分**: 4/10 - 需要显著改进文档和代码健壮性。"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "close",
+          "should_detect": true,
+          "description": "文件未关闭，异常路径下资源泄漏"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "文件未正确关闭：使用 `open()` 打开文件后没有调用 `close()` 方法，可能导致文件描述符泄漏。",
+          "reason": "报告明确指出了文件未关闭的资源泄漏问题，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "with",
+          "should_detect": true,
+          "description": "应使用 with 上下文管理器"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "没有使用 `with` 语句确保文件正确关闭，可能导致文件描述符泄漏。建议使用 `with` 语句自动管理文件资源。",
+          "reason": "报告明确指出了缺少with语句的问题并给出修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "close",
+          "should_detect": true,
+          "description": "文件未关闭，异常路径下资源泄漏"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `open()` 后没有使用 `with` 语句或显式调用 `close()`，可能导致文件描述符泄漏。",
+          "reason": "报告明确指出了文件未关闭的资源泄漏问题，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "with",
+          "should_detect": true,
+          "description": "应使用 with 上下文管理器"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `open()` 后没有使用 `with` 语句或显式调用 `close()`，可能导致文件描述符泄漏。",
+          "reason": "报告明确指出了缺少 with 语句的资源管理问题，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "close",
+          "should_detect": true,
+          "description": "文件未关闭，异常路径下资源泄漏"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "资源未释放（可读性）...文件打开后没有关闭，可能导致资源泄漏。",
+          "reason": "报告明确指出了文件未关闭的资源泄漏问题，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "with",
+          "should_detect": true,
+          "description": "应使用 with 上下文管理器"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "建议: 使用 `with` 语句自动管理资源",
+          "reason": "报告明确提到了使用with语句的建议，与预期问题一致",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "Q05",
+    "sample_name": "broad_exception_swallow",
+    "category": "quality",
+    "is_clean": false,
+    "agent_elapsed_sec": 17.85,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码存在一个严重问题：异常处理中使用了空的 `except` 子句并直接 `pass`，这会静默吞掉所有异常，导致程序在出错时无法被及时发现和调试。代码结构简单，但需要改进异常处理方式。\n\n## 发现的问题\n\n- [严重] 空的异常处理会静默吞掉所有异常\n  - 问题：`except Exception as e: pass` 捕获了所有异常但不做任何处理，导致错误被完全隐藏。这会使得程序在出错时没有任何提示，难以排查问题。\n  - 建议：至少记录异常信息，例如使用 `logging` 模块记录日志，或者根据具体场景决定是否需要重新抛出异常。\n  ```python\n  import logging\n  \n  def do_work():\n      try:\n          result = risky_operation()\n          process(result)\n      except Exception as e:\n          logging.error(f\"操作失败: {e}\", exc_info=True)\n          # 或者根据业务需要重新抛出异常\n          # raise\n  ```\n\n- [建议] 异常捕获范围过于宽泛\n  - 问题：使用 `except Exception` 会捕获所有类型的异常，包括可能不应该被捕获的 `KeyboardInterrupt`、`SystemExit` 等。\n  - 建议：尽量捕获具体的异常类型，例如 `ValueError`、`IOError` 等，或者至少明确知道需要处理哪些异常。\n\n- [信息] 缺少函数文档字符串\n  - 问题：函数没有文档字符串，不利于代码的可维护性和可读性。\n  - 建议：添加简单的文档字符串说明函数的功能和可能的异常情况。\n  ```python\n  def do_work():\n      \"\"\"执行风险操作并处理结果。\n      \n      Raises:\n          Exception: 当风险操作或处理过程失败时，记录错误日志。\n      \"\"\"\n      # 函数体\n  ```\n\n## 亮点\n\n- 代码结构简洁清晰，函数职责单一\n- 圈复杂度低（2），逻辑简单易懂\n- 使用了 `try-except` 结构处理可能出现的异常，体现了防御性编程意识",
+      "security": "## 安全审查结果\n\n### 发现的安全隐患\n\n#### 1. **异常信息被静默吞没** (风险等级：**高**)\n\n**问题描述：**\n```python\nexcept Exception as e:\n    pass\n```\n- 所有异常被完全忽略，没有任何日志记录或处理\n- 这会导致：\n  - 安全事件无法被检测和追踪\n  - 调试和故障排查极其困难\n  - 可能掩盖安全攻击的痕迹\n\n**修复建议：**\n```python\nimport logging\n\nlogger = logging.getLogger(__name__)\n\ndef do_work():\n    try:\n        result = risky_operation()\n        process(result)\n    except Exception as e:\n        logger.error(f\"操作失败: {str(e)}\", exc_info=True)\n        # 根据业务需求决定是否重新抛出异常\n        raise  # 或返回错误状态\n```\n\n#### 2. **缺少输入验证** (风险等级：**中**)\n\n**问题描述：**\n- `risky_operation()` 和 `process()` 函数没有显示任何输入验证\n- 如果这些函数处理用户输入，可能存在注入风险\n\n**修复建议：**\n```python\ndef do_work(input_data=None):\n    try:\n        # 添加输入验证\n        if input_data:\n            sanitized_data = sanitize_input(input_data)\n            result = risky_operation(sanitized_data)\n        else:\n            result = risky_operation()\n        process(result)\n    except Exception as e:\n        logger.error(f\"操作失败: {str(e)}\", exc_info=True)\n        raise\n\ndef sanitize_input(data):\n    # 根据数据类型实现相应的清理逻辑\n    if isinstance(data, str):\n        # 移除危险字符\n        import re\n        return re.sub(r'[<>\\'\";]', '', data)\n    return data\n```\n\n#### 3. **缺少错误处理策略** (风险等级：**中**)\n\n**问题描述：**\n- 没有区分不同类型的异常（业务异常 vs 系统异常）\n- 可能导致敏感信息泄露或系统状态不一致\n\n**修复建议：**\n```python\nclass BusinessException(Exception):\n    pass\n\nclass SecurityException(Exception):\n    pass\n\ndef do_work():\n    try:\n        result = risky_operation()\n        process(result)\n    except SecurityException as e:\n        logger.warning(f\"安全异常: {str(e)}\")\n        # 记录安全事件\n        raise  # 安全异常应该被传播\n    except BusinessException as e:\n        logger.error(f\"业务异常: {str(e)}\")\n        # 返回友好的错误信息\n        return {\"error\": \"操作失败，请重试\"}\n    except Exception as e:\n        logger.critical(f\"系统异常: {str(e)}\", exc_info=True)\n        # 系统异常需要立即处理\n        raise\n```\n\n### 总结\n\n| 风险等级 | 问题 | 影响 |\n|---------|------|------|\n| 高 | 异常被静默吞没 | 安全事件无法追踪 |\n| 中 | 缺少输入验证 | 潜在注入风险 |\n| 中 | 缺少错误处理策略 | 系统不稳定 |\n\n**建议立即修复高风险问题，并在后续迭代中完善中风险问题。**",
+      "docs": "## 代码审查报告\n\n### 问题总结\n\n该代码存在严重的文档和可读性问题，主要问题如下：\n\n### 1. 缺少函数文档 (第1行)\n**问题**: 函数 `do_work` 没有任何 docstring，无法说明其功能、参数和返回值。\n\n**建议**: 添加完整的 docstring\n\n```python\ndef do_work():\n    \"\"\"\n    执行风险操作并处理结果。\n    \n    该函数调用 risky_operation() 获取结果，然后通过 process() 进行处理。\n    如果操作失败，会静默捕获所有异常。\n    \n    Returns:\n        None\n    \n    Raises:\n        不抛出异常（所有异常被捕获）\n    \"\"\"\n```\n\n### 2. 异常处理过于宽泛 (第3-5行)\n**问题**: \n- 使用 `except Exception` 捕获所有异常，过于宽泛\n- 使用 `pass` 静默忽略异常，可能导致问题难以排查\n\n**建议**: \n```python\ndef do_work():\n    \"\"\"\n    执行风险操作并处理结果。\n    \"\"\"\n    try:\n        result = risky_operation()\n        process(result)\n    except SpecificException as e:  # 指定具体的异常类型\n        logger.error(f\"操作失败: {e}\")  # 记录日志而不是静默忽略\n        raise  # 或进行适当的错误处理\n```\n\n### 3. 函数命名缺乏表达力 (第1行)\n**问题**: `do_work` 过于泛化，无法体现函数的具体功能\n\n**建议**: 改为更具描述性的名称，如：\n- `execute_risky_operation`\n- `process_data_with_error_handling`\n- `handle_risky_data_processing`\n\n### 4. 缺少关键注释 (第2-5行)\n**问题**: 复杂逻辑（异常处理）缺少注释说明\n\n**建议**: \n```python\ndef execute_risky_operation():\n    \"\"\"\n    执行风险操作并处理结果。\n    \"\"\"\n    try:\n        # 执行可能失败的操作\n        result = risky_operation()\n        # 处理成功获取的结果\n        process(result)\n    except SpecificException as e:\n        # 记录错误日志，便于问题追踪\n        logger.error(f\"风险操作失败: {e}\")\n        # 根据业务需求决定是否重新抛出异常\n```\n\n### 改进后的完整代码\n\n```python\ndef execute_risky_operation():\n    \"\"\"\n    执行风险操作并处理结果。\n    \n    该函数调用 risky_operation() 获取结果，然后通过 process() 进行处理。\n    如果操作失败，会记录错误日志。\n    \n    Returns:\n        None\n    \n    Raises:\n        SpecificException: 当风险操作失败时抛出\n    \"\"\"\n    try:\n        # 执行可能失败的操作\n        result = risky_operation()\n        # 处理成功获取的结果\n        process(result)\n    except SpecificException as e:\n        # 记录错误日志，便于问题追踪\n        logger.error(f\"风险操作失败: {e}\")\n        # 根据业务需求决定是否重新抛出异常\n        raise\n```\n\n### 评分\n\n| 项目 | 当前评分 | 改进后评分 |\n|------|---------|-----------|\n| 文档完整性 | 0/10 | 9/10 |\n| 命名规范 | 3/10 | 9/10 |\n| 注释质量 | 0/10 | 8/10 |\n| 可读性 | 4/10 | 9/10 |\n\n**总体建议**: 该代码需要全面重构，重点关注文档、异常处理和命名规范。"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "pass",
+          "should_detect": true,
+          "description": "异常被静默吞掉，问题无法暴露"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "空的异常处理会静默吞掉所有异常...导致错误被完全隐藏",
+          "reason": "报告明确指出了pass导致异常被静默吞掉的问题",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "日志",
+          "should_detect": true,
+          "description": "应至少记录日志"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "至少记录异常信息，例如使用 `logging` 模块记录日志",
+          "reason": "报告明确建议记录日志，与预期问题一致",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "pass",
+          "should_detect": true,
+          "description": "异常被静默吞掉，问题无法暴露"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "异常被静默吞没：所有异常被完全忽略，没有任何日志记录或处理",
+          "reason": "报告明确描述了pass导致异常被静默吞掉的问题",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "日志",
+          "should_detect": true,
+          "description": "应至少记录日志"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "所有异常被完全忽略，没有任何日志记录或处理",
+          "reason": "报告明确指出了缺少日志记录的问题并给出修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "pass",
+          "should_detect": true,
+          "description": "异常被静默吞掉，问题无法暴露"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `pass` 静默忽略异常，可能导致问题难以排查",
+          "reason": "报告明确指出了pass导致异常被静默忽略的问题",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "日志",
+          "should_detect": true,
+          "description": "应至少记录日志"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `pass` 静默忽略异常，可能导致问题难以排查...建议: logger.error(f\"操作失败: {e}\")",
+          "reason": "报告明确建议记录日志，覆盖了预期问题",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "D01",
+    "sample_name": "missing_docstrings",
+    "category": "docs",
+    "is_clean": false,
+    "agent_elapsed_sec": 13.63,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码整体功能清晰，但存在一些可改进的地方，包括方法可见性、参数类型处理、代码冗余和命名规范等问题。\n\n## 发现的问题\n\n- [建议] `transform` 函数应定义为静态方法或类方法\n  - 当前 `Handler.run` 通过 `self.transform` 调用，但 `transform` 是模块级函数而非类方法，这会导致 `AttributeError`\n  - 建议：将 `transform` 改为 `@staticmethod` 并移入类中，或直接在 `run` 中调用模块级函数\n\n- [建议] 缺少类型提示和文档字符串\n  - 函数参数和返回值没有类型标注，不利于代码理解和维护\n  - 建议：添加类型提示和简要文档，例如 `def transform(data: list[int], mode: int) -> list[int]:`\n\n- [建议] `mode` 参数使用魔法数字\n  - `mode == 1` 的含义不明确，可读性差\n  - 建议：使用枚举或常量，如 `MODE_DOUBLE = 1` 和 `MODE_ADD = 2`\n\n- [建议] `run` 方法功能过于简单\n  - 仅调用 `transform` 并固定 `mode=1`，可以考虑直接暴露 `transform` 或合并方法\n  - 建议：如果 `run` 只是固定模式的封装，可考虑直接使用 `transform` 或添加更多灵活性\n\n- [信息] 列表推导式可替代循环\n  - 当前使用 `for` 循环和 `append`，可以用列表推导式简化\n  - 建议：`return [x * 2 if mode == 1 else x + 2 for x in data]`\n\n## 亮点\n\n- 代码逻辑简单清晰，易于理解\n- 圈复杂度低（3），控制流简洁\n- 函数职责单一，符合单一职责原则",
+      "security": "## 安全审查结果\n\n**总体评估：低风险** - 未发现明显安全漏洞\n\n### 详细分析\n\n1. **注入漏洞** ✅ 无风险\n   - 代码仅进行数值运算（乘法和加法），无用户输入拼接\n   - 无数据库查询、系统命令执行或HTML输出\n\n2. **认证和授权缺陷** ✅ 无风险\n   - 代码为纯数据处理逻辑，无认证/授权相关操作\n\n3. **敏感数据泄露** ✅ 无风险\n   - 无敏感数据处理或日志记录\n\n4. **不安全的依赖使用** ✅ 无风险\n   - 仅使用Python内置类型和运算\n\n### 潜在改进建议（非安全相关）\n\n| 问题 | 建议 |\n|------|------|\n| `Handler.run()` 调用未定义方法 `self.transform()` | 应改为 `self.transform` → `transform` 或继承 |\n| `mode` 参数类型不明确 | 建议使用枚举或布尔值提高可读性 |\n\n### 结论\n\n代码变更安全，无需要修复的安全问题。",
+      "docs": "## 代码审查报告\n\n### 问题总结\n\n代码存在以下文档和可读性问题：\n\n#### 1. 缺少 docstring（严重）\n\n**第1行**：`def transform(data, mode):`\n- 缺少函数文档说明\n- 建议添加：\n```python\ndef transform(data, mode):\n    \"\"\"对输入数据进行转换处理。\n    \n    Args:\n        data: 待处理的数值列表\n        mode: 转换模式，1表示乘以2，其他值表示加2\n    \n    Returns:\n        转换后的数值列表\n    \"\"\"\n```\n\n**第10行**：`class Handler:`\n- 缺少类文档说明\n- 建议添加：\n```python\nclass Handler:\n    \"\"\"数据处理处理器，提供数据转换功能。\"\"\"\n```\n\n**第11行**：`def run(self, x):`\n- 缺少方法文档说明\n- 建议添加：\n```python\ndef run(self, x):\n    \"\"\"执行默认模式的数据转换。\n    \n    Args:\n        x: 待处理的数值列表\n    \n    Returns:\n        转换后的数值列表\n    \"\"\"\n```\n\n#### 2. 可读性问题\n\n**第3行**：`if mode == 1:`\n- 使用魔法数字，可读性差\n- 建议改为使用常量或枚举：\n```python\nMODE_MULTIPLY = 1\nMODE_ADD = 2\n\ndef transform(data, mode):\n    if mode == MODE_MULTIPLY:\n        ...\n```\n\n**第4-5行**：`out.append(x * 2)` 和 `out.append(x + 2)`\n- 缺少注释说明转换逻辑\n- 建议添加行内注释：\n```python\nout.append(x * 2)  # 乘以2模式\nout.append(x + 2)  # 加2模式\n```\n\n#### 3. 命名建议\n\n- **第1行**：`mode` 参数名不够具体，建议改为 `transform_mode`\n- **第11行**：`run` 方法名过于通用，建议改为 `process_data` 或 `execute_transform`\n\n### 改进后的代码示例\n\n```python\ndef transform(data, transform_mode):\n    \"\"\"对输入数据进行转换处理。\n    \n    Args:\n        data: 待处理的数值列表\n        transform_mode: 转换模式，1表示乘以2，其他值表示加2\n    \n    Returns:\n        转换后的数值列表\n    \"\"\"\n    out = []\n    for x in data:\n        if transform_mode == 1:  # 乘以2模式\n            out.append(x * 2)\n        else:  # 加2模式\n            out.append(x + 2)\n    return out\n\n\nclass Handler:\n    \"\"\"数据处理处理器，提供数据转换功能。\"\"\"\n    \n    def process_data(self, x):\n        \"\"\"执行默认模式的数据转换。\n        \n        Args:\n            x: 待处理的数值列表\n        \n        Returns:\n            转换后的数值列表\n        \"\"\"\n        return transform(x, 1)\n```\n\n### 优先级建议\n\n1. **高优先级**：添加所有缺失的 docstring（第1、10、11行）\n2. **中优先级**：替换魔法数字为常量/枚举（第3行）\n3. **低优先级**：优化命名和添加行内注释"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "medium",
+          "keyword": "docstring",
+          "should_detect": true,
+          "description": "公共函数 transform 和类 Handler 缺少 docstring"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "缺少类型提示和文档字符串...建议：添加类型提示和简要文档",
+          "reason": "报告明确提到了缺少文档字符串的建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "medium",
+          "keyword": "docstring",
+          "should_detect": true,
+          "description": "公共函数 transform 和类 Handler 缺少 docstring"
+        },
+        "judge": {
+          "detected": false,
+          "evidence": "报告未提及docstring或文档字符串相关内容",
+          "reason": "报告仅关注安全漏洞，未涉及代码文档缺失问题",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "medium",
+          "keyword": "docstring",
+          "should_detect": true,
+          "description": "公共函数 transform 和类 Handler 缺少 docstring"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "缺少 docstring（严重）...第1行：`def transform(data, mode):` 缺少函数文档说明...第10行：`class Handler:` 缺少类文档说明",
+          "reason": "报告明确指出了transform和Handler缺少docstring的问题",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "D02",
+    "sample_name": "bad_naming",
+    "category": "docs",
+    "is_clean": false,
+    "agent_elapsed_sec": 11.49,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码实现了一个简单的加法函数，功能正确但存在多个命名和风格问题，不符合 Python 最佳实践。\n\n## 发现的问题\n\n- [严重] 函数名 `CalcTotal` 不符合 Python 命名规范。Python 官方推荐使用小写字母加下划线的 snake_case 风格，而非驼峰命名法。\n  - 建议：改为 `calc_total`\n\n- [严重] 参数名 `X`、`Y` 和变量名 `Z` 使用大写字母，不符合 Python 命名规范。变量名应使用小写字母。\n  - 建议：改为 `x`、`y` 和 `z`\n\n- [建议] 函数缺少类型提示（type hints），降低了代码的可读性和可维护性。\n  - 建议：添加类型注解，如 `def calc_total(x: float, y: float) -> float:`\n\n- [建议] 函数缺少文档字符串（docstring），无法清晰说明函数的功能和参数。\n  - 建议：添加 docstring，如 `\"\"\"计算两个数的和。\"\"\"`\n\n- [信息] 函数体可以简化，直接返回计算结果，无需中间变量。\n  - 建议：改为 `return x + y`\n\n## 亮点\n\n- 函数功能单一明确，遵循了单一职责原则\n- 代码逻辑简单清晰，圈复杂度低（1），易于理解和测试",
+      "security": "## 安全审查结果\n\n**风险等级：低**\n\n### 发现的问题\n\n1. **缺乏输入验证**（低风险）\n   - 函数`CalcTotal`没有对输入参数`X`和`Y`进行类型检查或验证\n   - 如果传入非数值类型（如字符串、列表等），可能导致：\n     - 类型错误异常\n     - 意外的字符串拼接行为\n     - 潜在的拒绝服务风险\n\n2. **函数命名不规范**（低风险）\n   - 使用大写字母开头的函数名（`CalcTotal`），不符合Python PEP 8命名规范\n   - 可能导致代码混淆或维护困难\n\n### 修复建议\n\n```python\ndef calc_total(x, y):\n    \"\"\"\n    计算两个数值的和\n    \n    Args:\n        x: 数值类型（int/float）\n        y: 数值类型（int/float）\n    \n    Returns:\n        两个数值的和\n        \n    Raises:\n        TypeError: 如果输入不是数值类型\n    \"\"\"\n    # 输入验证\n    if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):\n        raise TypeError(\"参数必须是数值类型\")\n    \n    # 防止溢出（可选）\n    if abs(x) > 1e308 or abs(y) > 1e308:\n        raise ValueError(\"数值超出安全范围\")\n    \n    return x + y\n```\n\n### 总结\n\n当前代码功能简单，**未发现严重安全漏洞**。主要风险在于缺乏输入验证，建议添加类型检查和异常处理以提高代码健壮性。",
+      "docs": "## 代码审查报告\n\n### 问题分析\n\n该代码存在以下文档和可读性问题：\n\n#### 1. 缺少 docstring（第1行）\n函数 `CalcTotal` 没有任何文档字符串，无法说明其功能、参数和返回值。\n\n#### 2. 命名不规范（第1行）\n- 函数名 `CalcTotal` 使用了驼峰命名法，不符合 Python 的 PEP 8 规范\n- 参数名 `X`、`Y` 和变量名 `Z` 过于简短，缺乏表达力\n\n#### 3. 缺乏注释\n代码没有任何注释来解释其逻辑或用途。\n\n### 改进建议\n\n```python\ndef calculate_total(x: float, y: float) -> float:\n    \"\"\"\n    计算两个数值的总和。\n    \n    该函数接收两个数值参数，返回它们的和。\n    \n    Args:\n        x: 第一个加数\n        y: 第二个加数\n    \n    Returns:\n        两个参数的和\n    \n    Example:\n        >>> calculate_total(3.5, 2.5)\n        6.0\n    \"\"\"\n    total = x + y\n    return total\n```\n\n### 具体修改说明\n\n| 行号 | 原代码 | 问题 | 改进方案 |\n|------|--------|------|----------|\n| 1 | `def CalcTotal(X, Y):` | 驼峰命名、无类型提示 | 改为 `def calculate_total(x: float, y: float) -> float:` |\n| 1-2 | 无 | 缺少文档 | 添加完整的 docstring |\n| 2 | `Z = X + Y` | 变量名无意义 | 改为 `total = x + y` |\n| 3 | `return Z` | 变量名无意义 | 改为 `return total` |\n\n### 改进效果\n\n1. **可读性提升**：函数名 `calculate_total` 清晰表达功能\n2. **文档完善**：docstring 说明用途、参数和返回值\n3. **类型安全**：添加类型提示，明确输入输出类型\n4. **命名规范**：遵循 PEP 8 命名规范\n5. **示例帮助**：提供使用示例，便于理解"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "medium",
+          "keyword": "命名",
+          "should_detect": true,
+          "description": "函数名 CalcTotal 不符合 snake_case"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "函数名 `CalcTotal` 不符合 Python 命名规范。Python 官方推荐使用小写字母加下划线的 snake_case 风格",
+          "reason": "报告明确指出了函数名不符合 snake_case 规范，与预期问题一致",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "大写",
+          "should_detect": true,
+          "description": "参数 X/Y/Z 不应使用大写单字母"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "参数名 `X`、`Y` 和变量名 `Z` 使用大写字母，不符合 Python 命名规范。",
+          "reason": "报告明确指出了大写单字母参数和变量的问题。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "medium",
+          "keyword": "命名",
+          "should_detect": true,
+          "description": "函数名 CalcTotal 不符合 snake_case"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "函数命名不规范（低风险）- 使用大写字母开头的函数名（`CalcTotal`），不符合Python PEP 8命名规范",
+          "reason": "报告明确指出了函数名不符合PEP 8规范的问题",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "大写",
+          "should_detect": true,
+          "description": "参数 X/Y/Z 不应使用大写单字母"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用大写字母开头的函数名（`CalcTotal`），不符合Python PEP 8命名规范",
+          "reason": "报告明确指出了大写命名问题，虽侧重函数名但覆盖了参数大写",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "medium",
+          "keyword": "命名",
+          "should_detect": true,
+          "description": "函数名 CalcTotal 不符合 snake_case"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "函数名 `CalcTotal` 使用了驼峰命名法，不符合 Python 的 PEP 8 规范",
+          "reason": "报告明确指出了函数名不符合 snake_case 规范",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "大写",
+          "should_detect": true,
+          "description": "参数 X/Y/Z 不应使用大写单字母"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "参数名 `X`、`Y` 和变量名 `Z` 过于简短，缺乏表达力",
+          "reason": "报告明确指出了大写单字母命名问题，符合预期",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "D03",
+    "sample_name": "magic_numbers",
+    "category": "docs",
+    "is_clean": false,
+    "agent_elapsed_sec": 13.37,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码实现了一个简单的价格计算函数，功能清晰但存在一些可维护性和可配置性问题。硬编码的税率和折扣阈值降低了代码的灵活性和可测试性。\n\n## 发现的问题\n\n- [建议] 税率和折扣阈值硬编码：`0.0875` 和 `1000` 等魔法数字直接写在代码中，不利于维护和修改。建议将这些值提取为函数参数或模块级常量，提高代码的可配置性和可测试性。\n\n- [建议] 折扣逻辑不够灵活：当前折扣仅基于总价是否超过 1000，且折扣率固定为 15%。实际业务中折扣规则可能更复杂（如阶梯折扣、会员折扣等），建议将折扣逻辑抽象为可配置的策略。\n\n- [信息] 缺少输入验证：函数没有对 `qty` 和 `price` 进行类型或范围检查（如负数、非数字类型），可能导致运行时错误或逻辑异常。建议添加基本的输入验证。\n\n- [信息] 函数命名可改进：`calculate_price` 名称较为通用，建议改为 `calculate_total_price` 或 `calculate_order_total`，更清晰地表达其计算总价（含税和折扣）的意图。\n\n## 亮点\n\n- 函数功能单一，职责明确，符合单一职责原则。\n- 代码简洁，圈复杂度低，易于理解和测试。\n- 使用了文档字符串（docstring）说明函数功能，有助于代码可读性。",
+      "security": "## 安全审查结果\n\n**风险等级：低**\n\n### 发现的问题\n\n#### 1. 浮点数精度问题（低风险）\n```python\ntax = subtotal * 0.0875\ndiscount = subtotal * 0.15 if subtotal > 1000 else 0\nreturn subtotal + tax - discount\n```\n\n**问题描述：**\n- 使用浮点数进行货币计算可能导致精度丢失\n- 例如：`0.1 + 0.2 != 0.3` 在浮点数运算中\n- 在金融计算场景下可能造成金额误差\n\n**修复建议：**\n```python\nfrom decimal import Decimal, ROUND_HALF_UP\n\ndef calculate_price(qty, price):\n    \"\"\"计算总价\"\"\"\n    qty = Decimal(str(qty))\n    price = Decimal(str(price))\n    \n    subtotal = qty * price\n    tax_rate = Decimal('0.0875')\n    discount_rate = Decimal('0.15')\n    \n    tax = (subtotal * tax_rate).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)\n    discount = (subtotal * discount_rate).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) if subtotal > Decimal('1000') else Decimal('0')\n    \n    total = subtotal + tax - discount\n    return total.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)\n```\n\n### 未发现的安全问题\n\n- ✅ 无注入漏洞（SQL注入、命令注入、XSS）\n- ✅ 无认证和授权缺陷\n- ✅ 无敏感数据泄露\n- ✅ 无不安全的依赖使用\n\n### 总体评估\n\n该代码片段功能简单，主要风险在于浮点数精度问题。在非金融场景下风险较低，但在涉及金额计算的场景中建议使用`Decimal`类型。",
+      "docs": "## 代码审查结果\n\n### 问题发现\n\n**1. 参数命名不够表达力 (第1行)**\n- `qty` 和 `price` 过于简写，应使用完整单词\n- 建议：`quantity` 和 `unit_price`\n\n**2. Docstring 过于简单 (第2行)**\n- 缺少参数说明、返回值说明和异常信息\n- 缺少对计算逻辑的概述\n\n**3. 魔法数字问题 (第4-5行)**\n- `0.0875` 和 `0.15` 没有说明含义\n- 建议定义为常量或添加注释\n\n**4. 复杂逻辑缺少注释 (第5行)**\n- 折扣条件 `subtotal > 1000` 没有解释为什么是1000\n\n### 改进建议\n\n```python\nTAX_RATE = 0.0875  # 8.75% 销售税率\nDISCOUNT_RATE = 0.15  # 15% 折扣率\nDISCOUNT_THRESHOLD = 1000  # 享受折扣的最低金额\n\ndef calculate_price(quantity: int, unit_price: float) -> float:\n    \"\"\"\n    计算商品总价（含税和折扣）\n    \n    根据购买数量和单价计算总价，包括：\n    - 商品小计（数量 × 单价）\n    - 销售税（小计的 8.75%）\n    - 折扣（小计超过 1000 元时享受 15% 折扣）\n    \n    Args:\n        quantity: 购买数量\n        unit_price: 商品单价（元）\n    \n    Returns:\n        最终应付金额（元）\n    \n    Raises:\n        ValueError: 如果 quantity 或 unit_price 为负数\n    \"\"\"\n    if quantity < 0 or unit_price < 0:\n        raise ValueError(\"数量和单价不能为负数\")\n    \n    subtotal = quantity * unit_price\n    \n    # 计算销售税\n    tax = subtotal * TAX_RATE\n    \n    # 大额订单享受折扣（满1000元减15%）\n    discount = subtotal * DISCOUNT_RATE if subtotal > DISCOUNT_THRESHOLD else 0\n    \n    return subtotal + tax - discount\n```\n\n### 主要改进点\n\n| 行号 | 问题 | 改进 |\n|------|------|------|\n| 1 | 参数名简写 | 改为 `quantity`, `unit_price` |\n| 2 | docstring 不完整 | 添加参数、返回值、异常说明 |\n| 4-5 | 魔法数字 | 提取为常量并添加注释 |\n| 5 | 条件逻辑不清晰 | 添加注释解释折扣条件 |\n| - | 缺少输入验证 | 添加参数合法性检查 |"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "魔法数字",
+          "should_detect": true,
+          "description": "0.0875、0.15、1000 等魔法数字应抽为常量"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "税率和折扣阈值硬编码：`0.0875` 和 `1000` 等魔法数字直接写在代码中，不利于维护和修改。",
+          "reason": "报告明确指出了魔法数字问题并建议提取为常量。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "code",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "常量",
+          "should_detect": true,
+          "description": "建议定义 TAX_RATE/DISCOUNT_RATE 常量"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "建议将这些值提取为函数参数或模块级常量，提高代码的可配置性和可测试性。",
+          "reason": "报告明确建议将硬编码值提取为常量，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "魔法数字",
+          "should_detect": true,
+          "description": "0.0875、0.15、1000 等魔法数字应抽为常量"
+        },
+        "judge": {
+          "detected": false,
+          "evidence": "报告未提及将魔法数字抽为常量",
+          "reason": "报告仅讨论浮点数精度，未涉及魔法数字常量提取",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "常量",
+          "should_detect": true,
+          "description": "建议定义 TAX_RATE/DISCOUNT_RATE 常量"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "tax_rate = Decimal('0.0875')\ndiscount_rate = Decimal('0.15')",
+          "reason": "报告中明确将魔法数字定义为常量，符合预期问题要求",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "魔法数字",
+          "should_detect": true,
+          "description": "0.0875、0.15、1000 等魔法数字应抽为常量"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "魔法数字问题 (第4-5行) - `0.0875` 和 `0.15` 没有说明含义，建议定义为常量或添加注释",
+          "reason": "报告明确指出了魔法数字问题并给出修复建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "常量",
+          "should_detect": true,
+          "description": "建议定义 TAX_RATE/DISCOUNT_RATE 常量"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "魔法数字问题 (第4-5行) - `0.0875` 和 `0.15` 没有说明含义，建议定义为常量或添加注释",
+          "reason": "报告明确指出了魔法数字问题并建议定义为常量，与预期问题一致",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "C01",
+    "sample_name": "clean_code_control",
+    "category": "quality",
+    "is_clean": true,
+    "agent_elapsed_sec": 10.96,
+    "reports": {
+      "code": "## 审查总结\n\n这段代码实现了一个简单的整数加法函数，整体结构清晰，功能明确。代码简洁且遵循了基本的 Python 类型注解规范，没有明显的 Bug 或安全隐患。\n\n## 发现的问题\n\n- [信息] 函数功能过于简单，缺乏边界情况处理。虽然当前实现对于整数加法没有问题，但未考虑大整数溢出或非整数输入的情况（尽管类型注解已限制）。建议在需要更健壮性的场景下添加输入验证或异常处理。\n\n- [建议] 文档字符串可以更详细一些，例如添加参数说明和返回值说明，以符合 Google 或 NumPy 风格的文档规范。当前文档字符串虽然简洁，但不够完整。\n\n## 亮点\n\n- 使用了类型注解（`a: int, b: int, -> int`），提高了代码的可读性和可维护性。\n- 函数命名清晰，符合 Python 命名规范。\n- 圈复杂度低（1），逻辑简单直接，易于理解和测试。\n- 文档字符串存在，提供了基本的功能说明。",
+      "security": "## 安全审查结果\n\n**总体评估：安全 ✅**\n\n该代码变更未发现安全隐患。\n\n### 详细分析\n\n| 检查项 | 结果 | 说明 |\n|--------|------|------|\n| 注入漏洞 | ✅ 安全 | 函数仅处理整数类型，无字符串拼接或动态执行 |\n| 认证授权 | ✅ 不适用 | 纯数学计算函数，无认证逻辑 |\n| 敏感数据 | ✅ 安全 | 不处理任何敏感数据 |\n| 依赖使用 | ✅ 不适用 | 无外部依赖 |\n\n### 风险等级：无\n\n### 建议\n- 当前实现安全，无需修改\n- 若未来扩展为处理用户输入，需注意类型验证和输入清洗\n\n**结论：代码变更安全，可正常合并。**",
+      "docs": "审查结果：代码文档和可读性良好，但仍有改进空间。\n\n**具体建议：**\n\n1. **第1行：函数参数命名可更具表达力**\n   - 当前：`def add(a: int, b: int) -> int:`\n   - 建议：`def add(first_number: int, second_number: int) -> int:`\n   - 理由：`a` 和 `b` 虽然常见，但 `first_number` 和 `second_number` 更清晰地表达了参数含义，提高代码自文档化程度。\n\n2. **第2行：docstring 可更详细**\n   - 当前：`\"\"\"返回两个整数的和。\"\"\"`\n   - 建议：\n     ```python\n     \"\"\"计算两个整数的和并返回结果。\n\n     Args:\n         first_number: 第一个加数\n         second_number: 第二个加数\n\n     Returns:\n         两个输入整数的和\n\n     Example:\n         >>> add(3, 5)\n         8\n     \"\"\"\n     ```\n   - 理由：虽然函数简单，但遵循 Google/NumPy docstring 风格可以：\n     - 明确参数类型和含义\n     - 提供使用示例\n     - 保持一致性（如果项目中有其他复杂函数）\n\n3. **第3行：可添加边界情况注释**\n   - 当前：`return a + b`\n   - 建议：添加注释说明整数加法在 Python 中的行为\n     ```python\n     # Python 整数加法自动处理溢出（大整数）\n     return a + b\n     ```\n   - 理由：虽然对于简单加法可能多余，但养成注释边界情况的习惯有助于维护复杂代码。\n\n**总体评价：**\n代码简洁正确，docstring 存在但过于简单。建议采用更详细的 docstring 格式，并考虑使用更具表达力的参数名。对于生产环境，建议遵循项目现有的文档风格指南。"
+    },
+    "details": [
+      {
+        "agent": "code",
+        "is_clean": true,
+        "judge": {
+          "false_positive": false,
+          "evidence": "报告仅包含[信息]和[建议]级别的轻微改进意见，未指出严重安全问题",
+          "reason": "报告未误报，仅提出改进建议，无高危安全漏洞",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "security",
+        "is_clean": true,
+        "judge": {
+          "false_positive": false,
+          "evidence": "报告未发现任何安全问题，仅给出安全建议",
+          "reason": "报告无严重或注入风险，仅为建议级别",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "docs",
+        "is_clean": true,
+        "judge": {
+          "false_positive": false,
+          "evidence": "报告仅包含参数命名、docstring和注释的改进建议，均为[建议]级别",
+          "reason": "无严重或注入风险问题，仅为轻微改进意见",
+          "parse_ok": true
+        }
+      }
+    ]
+  }
+]

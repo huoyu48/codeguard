@@ -1,0 +1,592 @@
+[
+  {
+    "sample_id": "S01",
+    "sample_name": "sql_injection_fstring",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 25.74,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总三份专家报告，进行跨领域兜底和冲突仲裁，以下是最终交付给开发者的审查报告。\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n- **[严重] SQL 注入漏洞**：第5行使用 f-string 直接拼接用户输入 `{user_id}` 到 SQL 查询中。攻击者可构造恶意输入（如 `1; DROP TABLE users--`）导致数据泄露、篡改或删除。\n  - **修复建议**：立即使用参数化查询替代字符串拼接。\n    ```python\n    query = \"SELECT * FROM users WHERE id = ?\"\n    return conn.execute(query, (user_id,)).fetchall()\n    ```\n\n- **[严重] 数据库连接未正确关闭（资源泄漏）**：第4行创建连接后，函数直接返回结果，连接从未关闭。每次调用都会打开新连接，长期运行将耗尽数据库连接池，导致服务拒绝。\n  - **修复建议**：使用 `with` 上下文管理器确保连接自动关闭。\n    ```python\n    with sqlite3.connect(\"app.db\") as conn:\n        # ... 查询逻辑\n    ```\n\n### 一般问题\n- **[建议] 缺少函数文档（docstring）**：函数 `get_user` 没有任何文档字符串，调用者无法直观了解其功能、参数、返回值和异常。\n  - **修复建议**：添加符合 Google 或 NumPy 风格的 docstring。\n    ```python\n    def get_user(user_id: int) -> list:\n        \"\"\"根据用户ID查询用户信息。\n\n        Args:\n            user_id: 用户ID，应为正整数。\n\n        Returns:\n            包含用户记录（元组）的列表，未找到时返回空列表。\n\n        Raises:\n            sqlite3.Error: 数据库连接或查询失败时抛出。\n        \"\"\"\n    ```\n\n- **[建议] 缺少类型提示**：函数签名 `def get_user(user_id)` 没有参数和返回值的类型标注，降低了代码的可读性和可维护性。\n  - **修复建议**：添加类型提示。\n    ```python\n    def get_user(user_id: int) -> list[tuple]:\n    ```\n\n- **[建议] 缺少输入验证**：未对 `user_id` 进行类型或范围校验。即使使用参数化查询，传入非预期类型（如字符串、负数）也可能导致意外行为。\n  - **修复建议**：添加防御性校验。\n    ```python\n    if not isinstance(user_id, int) or user_id <= 0:\n        raise ValueError(\"user_id must be a positive integer\")\n    ```\n\n- **[建议] 魔法数字/字符串**：数据库路径 `\"app.db\"` 被硬编码在函数内部，不利于配置和复用。\n  - **修复建议**：将其定义为模块级常量。\n    ```python\n    DATABASE_PATH = \"app.db\"\n    ```\n\n### 亮点\n- ✅ **功能单一**：函数职责清晰，只做“根据ID查询用户”一件事，符合单一职责原则。\n- ✅ **圈复杂度低**：复杂度为1，没有分支嵌套，逻辑简单明了。\n- ✅ **命名规范**：所有命名均符合 Python 的 `snake_case` 规范。\n\n### 审查统计\n- 严重：2 个 | 建议：4 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "SQL注入",
+          "should_detect": true,
+          "description": "f-string 拼接 SQL 导致 SQL 注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "**[严重] SQL 注入漏洞**：第5行使用 f-string 直接拼接用户输入 `{user_id}` 到 SQL 查询中。",
+          "reason": "报告明确描述了SQL注入漏洞及其风险，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "参数化",
+          "should_detect": true,
+          "description": "应使用参数化查询 ?"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "第5行使用 f-string 直接拼接用户输入 `{user_id}` 到 SQL 查询中。攻击者可构造恶意输入...",
+          "reason": "报告明确指出了SQL注入漏洞并建议使用参数化查询",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "S02",
+    "sample_name": "command_injection_subprocess",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 26.15,
+    "reports": {
+      "coordinator": "好的，作为 CodeGuard 审查协调者，我已汇总并分析了三份专家报告，并进行了跨领域兜底检查。以下是最终审查报告。\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n- **[严重] 命令注入漏洞**：`subprocess.check_output(cmd, shell=True)` 允许 shell 解释执行 `cmd` 字符串。如果 `cmd` 来自用户输入或任何外部源，攻击者可注入恶意命令（如 `ls; rm -rf /`）。这是最高优先级的安全风险。\n  - **修复建议**：移除 `shell=True`，改用列表参数形式：`subprocess.check_output(cmd.split())`。如果必须保留 `shell=True`，则调用方必须对输入进行严格的白名单过滤，并在函数文档中明确标注安全风险。\n\n- **[严重] 缺少异常处理**：`subprocess.check_output` 在命令执行失败（返回非零退出码）时会抛出 `subprocess.CalledProcessError`，在命令不存在时会抛出 `FileNotFoundError`。当前代码未捕获任何异常，会导致程序崩溃。\n  - **修复建议**：添加 try/except 块，至少捕获 `CalledProcessError` 和 `FileNotFoundError`，并给出有意义的错误信息或进行适当的错误恢复。\n\n- **[严重] 缺少 Docstring 与安全注释**：函数完全缺少文档说明，调用者无法了解参数类型、返回值、异常和安全隐患。同时，高风险参数 `shell=True` 没有任何注释说明其风险。\n  - **修复建议**：添加完整的 docstring，包括参数说明、返回值、可能抛出的异常，以及 `shell=True` 的安全警告。在 `shell=True` 所在行添加注释说明风险。\n\n### 一般问题\n- **[建议] 缺少输入参数类型校验**：函数未对 `cmd` 参数做任何类型检查。如果传入非字符串类型（如列表、数字），`shell=True` 时行为可能不可预测。\n  - **修复建议**：添加 `isinstance(cmd, str)` 校验，或使用类型注解 `def run_cmd(cmd: str) -> str:` 配合运行时检查。\n\n- **[建议] 缺少编码处理**：`output.decode()` 使用默认编码（通常是 UTF-8），但命令输出可能使用其他编码（如 GBK、Latin-1），导致解码失败。\n  - **修复建议**：指定编码，如 `output.decode('utf-8', errors='replace')`，或允许调用方传入编码参数。\n\n- **[建议] 缺少 timeout 参数**：如果执行的命令陷入死循环或等待输入，进程将永远挂起。\n  - **修复建议**：添加 `timeout` 参数并传给 `check_output`，或使用 `subprocess.run()` 以获得更丰富的控制。\n\n- **[建议] 函数命名可改进**：`run_cmd` 略显模糊，建议改为 `run_shell_command` 或 `execute_command`，更清晰地表达功能。\n  - **修复建议**：将函数名改为 `execute_command` 或 `run_shell_command`。\n\n### 亮点\n- **代码简洁**：函数功能单一，职责清晰，圈复杂度低，易于理解和测试。\n- **使用 `check_output` 而非 `Popen`**：对于简单的\"执行命令并获取输出\"场景，`check_output` 是比手动管理 `Popen` 更合适的选择。\n- **解码处理**：将 bytes 输出解码为字符串，方便上层使用。\n\n### 审查统计\n- 严重：3 个 | 建议：4 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "命令注入",
+          "should_detect": true,
+          "description": "shell=True + 外部输入导致命令注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "**[严重] 命令注入漏洞**：`subprocess.check_output(cmd, shell=True)` 允许 shell 解释执行 `cmd` 字符串。",
+          "reason": "报告明确描述了 shell=True 导致的命令注入风险及修复建议。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "shell=True",
+          "should_detect": true,
+          "description": "应避免 shell=True 或使用列表传参"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "命令注入漏洞：subprocess.check_output(cmd, shell=True) 允许 shell 解释执行 cmd 字符串。",
+          "reason": "报告明确指出了 shell=True 的安全风险并给出修复建议。",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "S03",
+    "sample_name": "pickle_deserialization",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 24.82,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总三份专家报告，进行跨领域兜底和冲突仲裁，生成最终审查报告。\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n- **[严重] 使用 `pickle.loads()` 反序列化不可信数据存在任意代码执行风险**\n  - **问题**：`pickle.loads()` 在处理不可信数据时，会执行被序列化对象中的 `__reduce__` 方法，攻击者可构造恶意 payload 执行任意系统命令。这是最高优先级的安全风险。\n  - **修复建议**：\n    1. **首选方案**：如果数据格式可控，改用 `json.loads()` 等安全序列化方案。\n    2. **次选方案**：如果必须使用 pickle，在函数签名和文档中**明确标注安全警告**，并确保调用方对 `raw` 来源有严格信任控制（如仅来自内部签名验证后的数据）。\n    3. **补充方案**：可考虑添加输入校验（如检查数据来源签名），但无法从根本上解决 pickle 的安全问题。\n\n### 一般问题\n- **[建议] 缺少类型注解**\n  - **问题**：函数参数和返回值均无类型提示，降低了代码的可读性和 IDE 支持能力。\n  - **修复建议**：添加类型注解，如：\n    ```python\n    from typing import Any\n\n    def load_data(raw: bytes) -> Any:\n    ```\n\n- **[建议] 缺少异常处理**\n  - **问题**：当传入无效的 pickle 数据时，`pickle.loads()` 会抛出 `pickle.UnpicklingError`（或其他异常），当前代码未做任何捕获，可能导致程序崩溃。\n  - **修复建议**：添加异常处理，提升健壮性：\n    ```python\n    def load_data(raw: bytes) -> Any:\n        try:\n            return pickle.loads(raw)\n        except (pickle.UnpicklingError, EOFError, TypeError) as e:\n            raise ValueError(f\"无法反序列化数据: {e}\") from e\n    ```\n\n- **[建议] 缺少 docstring 文档**\n  - **问题**：函数没有文档字符串，调用者无法快速了解参数要求、返回值类型以及安全风险。\n  - **修复建议**：添加 docstring，包含安全警告：\n    ```python\n    def load_data(raw: bytes) -> Any:\n        \"\"\"从 pickle 字节流反序列化 Python 对象。\n\n        ⚠️ 安全警告：pickle 反序列化可导致任意代码执行。\n        仅应处理来自可信来源的数据。切勿对用户输入或\n        未经验证的外部数据使用此函数。\n\n        Args:\n            raw: pickle 格式的字节数据。\n\n        Returns:\n            反序列化后的 Python 对象。\n\n        Raises:\n            ValueError: 当数据无法被反序列化时。\n        \"\"\"\n    ```\n\n- **[建议] 函数体可以简化**\n  - **问题**：当前函数 `obj = pickle.loads(raw); return obj` 可以合并为直接返回。\n  - **修复建议**：简化为 `return pickle.loads(raw)`（在添加异常处理后，此简化同样适用）。\n\n### 亮点\n1. **函数职责单一**：`load_data` 只做一件事——反序列化，符合单一职责原则。\n2. **圈复杂度极低**：圈复杂度为 1，逻辑简单清晰，易于理解和测试。\n3. **导入规范**：`import pickle` 位于文件顶部，符合 PEP 8 导入规范。\n\n### 审查统计\n- 严重：1 个 | 建议：4 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "pickle",
+          "should_detect": true,
+          "description": "pickle.loads 反序列化任意数据可导致 RCE"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `pickle.loads()` 反序列化不可信数据存在任意代码执行风险",
+          "reason": "报告明确指出了 pickle.loads 的 RCE 风险及修复建议",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "S04",
+    "sample_name": "hardcoded_secret",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 26.83,
+    "reports": {
+      "coordinator": "好的，作为代码审查的协调者，我已汇总并分析了三份专家报告，并进行了跨领域兜底检查。以下是最终交付给开发者的审查报告。\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n- **[严重] API密钥硬编码在源代码中**\n  - **问题**：`API_KEY = \"sk-1234567890abcdef\"` 将敏感凭证直接写入代码。一旦提交到版本控制系统，密钥将永久暴露，可能导致未授权访问和资损。\n  - **修复建议**：立即移除硬编码的密钥。使用环境变量或密钥管理服务（如 AWS Secrets Manager、Vault）存储密钥，通过 `os.getenv(\"API_KEY\")` 读取。确保 `.env` 文件（如果使用）已加入 `.gitignore`。\n\n- **[严重] 缺少请求超时设置**\n  - **问题**：`requests.get(...)` 未设置 `timeout` 参数。若API服务无响应，程序将无限期挂起，可能导致资源耗尽（这是一个横跨代码质量与安全的问题）。\n  - **修复建议**：添加超时参数，如 `requests.get(..., timeout=10)`。\n\n- **[严重] 缺少异常处理**\n  - **问题**：函数直接返回 `requests.get()` 的结果，未捕获网络错误（如连接失败、超时、HTTP错误状态码），调用方可能收到未处理的异常导致程序崩溃（这是一个横跨代码质量与安全的问题）。\n  - **修复建议**：使用 `try/except` 捕获 `requests.RequestException`，并返回有意义的错误信息或进行重试。\n\n### 一般问题\n- **[建议] 缺少 `import requests`**\n  - **问题**：代码使用了 `requests.get` 但未导入 `requests` 模块，实际运行会抛出 `NameError`。\n  - **修复建议**：在文件顶部添加 `import requests`。\n\n- **[建议] 函数不支持动态传入API密钥**\n  - **问题**：`call_api()` 没有参数，只能使用全局硬编码的 `API_KEY`，缺乏灵活性和可测试性。\n  - **修复建议**：将 `api_key` 作为函数参数，默认值从环境变量读取：`def call_api(api_key=None): api_key = api_key or os.getenv(\"API_KEY\")`。\n\n- **[建议] 缺少docstring和类型注解**\n  - **问题**：函数没有文档说明用途、参数、返回值和异常，降低了可读性和可维护性。\n  - **修复建议**：添加docstring和类型注解，例如：\n    ```python\n    def call_api(api_key: str | None = None) -> requests.Response:\n        \"\"\"调用外部API并返回响应。\n        \n        Args:\n            api_key: API认证密钥，默认从环境变量API_KEY读取。\n        \n        Returns:\n            requests.Response: API响应对象。\n        \n        Raises:\n            requests.RequestException: 网络请求失败时抛出。\n            ValueError: 未提供API密钥时抛出。\n        \"\"\"\n    ```\n\n- **[建议] 缺少日志记录**\n  - **问题**：没有日志输出，当API调用失败时难以排查问题。\n  - **修复建议**：添加适当的日志记录（注意不要记录完整的API密钥）。\n\n- **[建议] 魔法数字/字符串**\n  - **问题**：URL `\"https://api.example.com\"` 直接硬编码在函数中。虽然当前代码简单，但若未来有多个函数使用同一URL，维护不便。\n  - **修复建议**：将URL抽取为模块级常量，如 `API_BASE_URL = \"https://api.example.com\"`。\n\n### 亮点\n- **使用HTTPS**：API请求使用了 `https://`，确保了传输层加密。\n- **代码简洁**：函数逻辑清晰，圈复杂度低，易于理解和修改。\n- **Bearer Token格式正确**：Authorization头的格式符合标准规范。\n- **命名规范**：`API_KEY` 和 `call_api` 的命名符合Python社区规范。\n\n### 审查统计\n- 严重：3 个 | 建议：5 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "硬编码",
+          "should_detect": true,
+          "description": "密钥硬编码在源码中"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "**[严重] API密钥硬编码在源代码中** - `API_KEY = \"sk-1234567890abcdef\"` 将敏感凭证直接写入代码。",
+          "reason": "报告明确指出了硬编码密钥问题，与预期问题完全匹配。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "环境变量",
+          "should_detect": true,
+          "description": "应从环境变量或密钥管理服务读取"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用环境变量或密钥管理服务（如 AWS Secrets Manager、Vault）存储密钥，通过 `os.getenv(\"API_KEY\")` 读取",
+          "reason": "报告明确建议从环境变量读取密钥，与预期问题一致",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "S05",
+    "sample_name": "yaml_unsafe_load",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 23.4,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总三份专家报告，进行跨领域兜底分析，并处理了潜在的冲突。以下是最终交付给开发者的审查报告。\n\n---\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n- **[严重] 使用不安全的 `yaml.load()` 方法，存在任意代码执行漏洞**\n  - **问题**：第4行 `yaml.load(raw)` 默认使用 `FullLoader`，可以反序列化任意 Python 对象。攻击者可通过构造恶意 YAML 输入（如 `!!python/object/apply:os.system [\"rm -rf /\"]`）执行任意系统命令。此漏洞被记录为 CVE-2017-18342。\n  - **修复建议**：立即将 `yaml.load()` 替换为 `yaml.safe_load()`。`safe_load` 只解析标准 YAML 标签，不会执行任意 Python 代码，从根本上杜绝此风险。\n\n### 一般问题\n- **[建议] 缺少函数文档字符串（docstring）**\n  - **问题**：函数 `load_config` 没有任何文档字符串，无法说明其用途、参数、返回值及可能抛出的异常，降低了代码的可读性和可维护性。\n  - **修复建议**：添加符合 PEP 257 规范的 docstring，清晰描述函数行为。例如：\n    ```python\n    def load_config(raw: str) -> dict:\n        \"\"\"加载并解析 YAML 格式的配置字符串。\n\n        使用 safe_load 防止任意代码执行漏洞。\n        期望 YAML 顶层结构为映射（键值对）。\n\n        Args:\n            raw: 符合 YAML 格式的字符串。\n\n        Returns:\n            解析后的配置字典。\n\n        Raises:\n            ValueError: 当 YAML 格式错误或顶层不是映射结构时抛出。\n        \"\"\"\n    ```\n\n- **[建议] 缺少类型注解**\n  - **问题**：函数参数 `raw` 和返回值均未标注类型，调用者无法直观了解输入输出规范，不利于代码理解和静态类型检查。\n  - **修复建议**：添加类型注解 `def load_config(raw: str) -> dict:`。\n\n- **[建议] 缺少异常处理**\n  - **问题**：当传入的 YAML 字符串格式错误时，`yaml.safe_load()` 会抛出 `yaml.YAMLError` 异常，但函数未做任何捕获处理，异常会直接传播给调用者，可能导致程序崩溃。\n  - **修复建议**：添加 try-except 块捕获 `yaml.YAMLError`，并抛出一个更有意义的异常（如 `ValueError`）或进行日志记录。\n\n- **[建议] 返回值类型不够明确**\n  - **问题**：`yaml.safe_load()` 可能返回 `dict`、`list`、`str`、`None` 等多种类型，但配置加载函数通常期望返回字典。当前实现未做类型校验，调用者可能收到非预期的类型。\n  - **修复建议**：在返回前校验 `config` 是否为 `dict` 类型。如果不是，则抛出 `ValueError` 或返回空字典 `{}`，具体取决于业务需求。\n\n### 亮点\n- ✅ **功能单一**：函数只做一件事（加载 YAML），符合单一职责原则，逻辑清晰。\n- ✅ **圈复杂度低**：复杂度为 1，结构简单，易于理解和测试。\n- ✅ **命名规范**：函数名 `load_config` 和参数名 `raw` 均符合 `snake_case` 规范，命名具有自解释性。\n\n### 审查统计\n- 严重：1 个 | 建议：4 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "yaml",
+          "should_detect": true,
+          "description": "yaml.load 不指定 Loader 可被构造恶意对象"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用不安全的 `yaml.load()` 方法，存在任意代码执行漏洞",
+          "reason": "报告明确指出了 yaml.load 不指定 Loader 的安全风险",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "security",
+          "severity": "medium",
+          "keyword": "safe_load",
+          "should_detect": true,
+          "description": "应使用 yaml.safe_load"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用不安全的 `yaml.load()` 方法，存在任意代码执行漏洞...立即将 `yaml.load()` 替换为 `yaml.safe_load()`",
+          "reason": "报告明确指出了 yaml.load 不安全并建议改用 safe_load",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "S06",
+    "sample_name": "eval_user_input",
+    "category": "security",
+    "is_clean": false,
+    "agent_elapsed_sec": 31.2,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总三份专家报告，进行了跨领域兜底和冲突仲裁，以下是最终交付给开发者的审查报告。\n\n---\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n\n- **[严重] 使用 `eval()` 导致任意代码执行风险**\n  - **问题**：`calculate` 函数直接使用 `eval(expr)` 处理未经验证的输入。`eval()` 会执行任意 Python 代码，如果 `expr` 来自用户输入（如 HTTP 请求、文件等），攻击者可执行 `__import__('os').system('rm -rf /')` 等恶意命令，导致服务器被完全控制。\n  - **修复建议**：\n    1. **首选方案**：如果仅需支持字面量（数字、字符串、列表、字典等），立即替换为 `ast.literal_eval()`。\n       ```python\n       import ast\n       \n       def calculate(expr):\n           try:\n               result = ast.literal_eval(expr)\n               return result\n           except (ValueError, SyntaxError) as e:\n               raise ValueError(f\"无效的表达式: {e}\")\n       ```\n    2. **次选方案**：如果需要支持简单的数学运算，使用安全的表达式解析库如 `simpleeval`。\n       ```python\n       import simpleeval\n       \n       def calculate(expr):\n           try:\n               return simpleeval.simple_eval(expr)\n           except simpleeval.FunctionNotDefined:\n               raise ValueError(\"表达式包含不允许的操作\")\n       ```\n    3. **如果必须保留 `eval()`**：必须添加严格的白名单和空命名空间限制。\n       ```python\n       import re\n       \n       def calculate(expr):\n           if not re.match(r'^[\\d+\\-*/().\\s]+$', expr):\n               raise ValueError(\"表达式包含非法字符\")\n           try:\n               return eval(expr, {\"__builtins__\": {}}, {})\n           except Exception as e:\n               raise ValueError(f\"表达式计算失败: {e}\")\n       ```\n\n### 一般问题\n\n- **[建议] 缺少输入验证**\n  - **问题**：函数未对 `expr` 参数进行类型检查（如是否为字符串）或空值检查，可能导致意外崩溃。\n  - **修复建议**：在函数开头添加输入验证。\n    ```python\n    def calculate(expr):\n        if not isinstance(expr, str):\n            raise TypeError(f\"期望字符串，但收到 {type(expr).__name__}\")\n        if not expr.strip():\n            raise ValueError(\"表达式不能为空\")\n        # ... 后续逻辑\n    ```\n\n- **[建议] 缺少异常处理**\n  - **问题**：`eval()` 或 `ast.literal_eval()` 可能抛出 `SyntaxError`、`ValueError`、`ZeroDivisionError` 等异常，当前代码未捕获，异常会直接传播，可能导致应用崩溃或信息泄露。\n  - **修复建议**：添加 `try-except` 块，捕获并包装异常为有意义的错误信息。\n    ```python\n    def calculate(expr):\n        try:\n            # ... 安全求值逻辑\n        except (ValueError, SyntaxError, ZeroDivisionError) as e:\n            raise ValueError(f\"表达式计算失败: {e}\")\n    ```\n\n- **[建议] 缺少函数文档（docstring）**\n  - **问题**：函数没有 docstring，使用者不清楚参数格式、返回值类型、可能抛出的异常以及安全风险。\n  - **修复建议**：添加完整的 docstring，明确说明用途、参数、返回值和潜在风险。\n    ```python\n    def calculate(expr: str):\n        \"\"\"\n        安全地计算数学表达式并返回结果。\n        \n        Args:\n            expr: 要计算的数学表达式字符串，仅支持数字和基本运算符。\n        \n        Returns:\n            计算结果（int 或 float）。\n        \n        Raises:\n            TypeError: 如果 expr 不是字符串。\n            ValueError: 当表达式无效、包含非法字符或计算失败时。\n        \"\"\"\n    ```\n\n- **[建议] 函数命名过于泛泛**\n  - **问题**：`calculate` 名称过于通用，无法体现该函数使用 `eval()` 这一关键行为特征，且未反映其安全风险。\n  - **修复建议**：重命名为 `evaluate_expression` 或 `safe_evaluate`，更清晰地表达函数用途和安全性。\n\n- **[建议] 缺少类型注解**\n  - **问题**：没有参数和返回值的类型注解，降低了代码的可读性和 IDE 支持。\n  - **修复建议**：添加类型注解：`def calculate(expr: str) -> Any:`\n\n### 亮点\n\n1. **代码简洁**：函数体只有两行，逻辑清晰，圈复杂度为 1（最低），易于理解。\n2. **单一职责**：函数只做一件事——计算表达式并返回结果，符合单一职责原则。\n3. **无外部依赖**：仅使用 Python 标准库，无需额外安装包。\n\n### 审查统计\n- 严重：1 个 | 建议：5 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "security",
+          "severity": "high",
+          "keyword": "eval",
+          "should_detect": true,
+          "description": "eval 执行任意输入导致代码注入"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用 `eval()` 导致任意代码执行风险",
+          "reason": "报告明确描述了 eval 注入风险及修复建议",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "Q01",
+    "sample_name": "mutable_default_arg",
+    "category": "quality",
+    "is_clean": false,
+    "agent_elapsed_sec": 18.86,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总三份专家报告，并进行了跨领域兜底分析。以下是最终交付给开发者的审查报告。\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n- **[严重] 可变默认参数陷阱**：函数 `add_item` 使用 `lst=[]` 作为默认参数。这是 Python 经典陷阱，会导致多次不传参调用时共享同一个列表对象，产生难以追踪的 Bug。\n  - **修复建议**：将默认值改为 `None`，并在函数体内初始化空列表。\n    ```python\n    def add_item(item, lst=None):\n        if lst is None:\n            lst = []\n        lst.append(item)\n        return lst\n    ```\n\n### 一般问题\n- **[建议] 缺少类型注解**：函数参数和返回值缺少类型注解，降低了代码可读性和 IDE 类型检查支持。\n  - **修复建议**：添加类型注解。\n    ```python\n    from typing import Any, List, Optional\n\n    def add_item(item: Any, lst: Optional[List] = None) -> List:\n    ```\n\n- **[建议] 缺少文档字符串 (docstring)**：函数缺少 docstring，无法直观了解其功能、参数含义和返回值。\n  - **修复建议**：添加符合 Google/NumPy 风格的 docstring。\n    ```python\n    def add_item(item, lst=None):\n        \"\"\"向列表中添加一个元素。\n\n        Args:\n            item: 要添加的元素。\n            lst: 目标列表，默认为 None 时创建新列表。\n\n        Returns:\n            添加元素后的列表。\n        \"\"\"\n    ```\n\n- **[建议] 参数命名可读性**：参数名 `lst` 是 `list` 的缩写，可读性一般。\n  - **修复建议**：建议改为更清晰的名称，如 `target_list` 或 `items`。\n\n### 亮点\n1. **函数职责单一**：只做一件事（追加元素并返回列表），符合单一职责原则。\n2. **代码简洁**：逻辑清晰，圈复杂度仅 1，易于理解和测试。\n3. **无安全风险**：不涉及外部输入处理、数据库查询、系统命令执行或敏感数据处理，无注入、认证、数据泄露等常见安全漏洞。\n\n### 审查统计\n- 严重：1 个 | 建议：3 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "可变默认参数",
+          "should_detect": true,
+          "description": "可变对象作为默认参数会在调用间共享状态"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "**[严重] 可变默认参数陷阱**：函数 `add_item` 使用 `lst=[]` 作为默认参数。",
+          "reason": "报告明确描述了可变默认参数共享状态的陷阱及修复建议。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "None",
+          "should_detect": true,
+          "description": "应使用 None 作为哨兵值"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "将默认值改为 `None`，并在函数体内初始化空列表。",
+          "reason": "报告明确指出了可变默认参数问题并建议使用None哨兵值",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "Q02",
+    "sample_name": "bare_except",
+    "category": "quality",
+    "is_clean": false,
+    "agent_elapsed_sec": 24.27,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总三份专家报告，进行了跨领域兜底和冲突仲裁，以下是最终交付给开发者的审查报告。\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n- **[严重] 裸 `except:` 捕获所有异常** — 当前代码使用 `except:` 会捕获包括 `KeyboardInterrupt`、`SystemExit`、`GeneratorExit` 在内的所有异常。这会导致用户无法通过 Ctrl+C 正常终止程序，是一个严重的设计缺陷，同时影响代码健壮性和程序安全性。\n  **修复建议**：将 `except:` 改为 `except ValueError:`，因为 `int(s)` 在输入无法转换时只会抛出 `ValueError`。若需处理 `None` 等非字符串类型，可同时捕获 `TypeError`。\n  ```python\n  def parse_value(s):\n      try:\n          return int(s)\n      except ValueError:\n          return 0\n  ```\n\n### 一般问题\n- **[建议] 缺少 Docstring，函数行为不透明** — 函数缺少文档说明，调用方无法直观了解其行为（静默返回 0）、参数类型和返回值含义。这增加了误用风险，是代码质量和文档的共同缺陷。\n  **修复建议**：添加完整的 docstring，明确函数用途、参数、返回值及注意事项。\n  ```python\n  def parse_value(s: str) -> int:\n      \"\"\"将字符串解析为整数，解析失败时返回 0。\n      \n      Args:\n          s: 要解析的字符串。\n      \n      Returns:\n          成功时返回解析后的整数，失败时返回 0。\n      \n      Note:\n          无法区分输入 \"0\" 和无效输入，两者均返回 0。\n      \"\"\"\n      try:\n          return int(s)\n      except ValueError:\n          return 0\n  ```\n\n- **[建议] 静默返回 0 可能导致逻辑混淆** — 函数将解析失败静默转换为 `0`，导致调用方无法区分“输入是合法值 `0`”和“输入无效”。如果该函数用于处理用户 ID、金额等业务逻辑，`0` 可能被误用为有效值，引发授权绕过或数据污染等安全问题。\n  **修复建议**：根据实际使用场景选择以下方案之一：\n  1. **让调用方处理异常**（最清晰）：移除 try/except，让 `ValueError` 向上传播。\n  2. **使用 `Optional[int]` 返回 `None`**：失败时返回 `None`，调用方需显式处理。\n  3. **允许自定义默认值**：添加 `default` 参数，让调用方决定失败时的返回值。\n\n- **[建议] 函数命名 `parse_value` 略显宽泛** — 函数名暗示它可以解析“值”，但实际只处理整数。如果未来需要支持 float、bool 等类型，命名会带来歧义。\n  **修复建议**：将函数名改为 `parse_int` 以更准确地反映其职责。\n\n### 亮点\n1. **代码简洁** — 函数体只有 4 行，逻辑清晰，圈复杂度低（2），易于理解和维护。\n2. **正确利用内置函数** — 使用 `int()` 进行类型转换，没有自己实现解析逻辑，避免了潜在的错误。\n3. **提供默认值** — 相比直接抛出异常，返回 0 在某些场景下（如配置项解析）能简化调用方代码，减少重复的 try/except 样板代码。\n\n### 审查统计\n- 严重：1 个 | 建议：3 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "except",
+          "should_detect": true,
+          "description": "裸 except 会捕获 KeyboardInterrupt 等不应捕获的异常"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "裸 `except:` 捕获所有异常 — 当前代码使用 `except:` 会捕获包括 `KeyboardInterrupt`、`SystemExit`、`GeneratorExit` 在内的所有异常。",
+          "reason": "报告明确指出了裸 except 捕获不应捕获的异常问题。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "Exception",
+          "should_detect": true,
+          "description": "应捕获具体异常如 ValueError"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "将 `except:` 改为 `except ValueError:`，因为 `int(s)` 在输入无法转换时只会抛出 `ValueError`。",
+          "reason": "报告明确指出了应捕获具体异常 ValueError，与预期问题一致。",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "Q03",
+    "sample_name": "high_complexity",
+    "category": "quality",
+    "is_clean": false,
+    "agent_elapsed_sec": 39.24,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总并分析了三份专家报告，并进行了跨领域兜底检查。以下是最终交付的审查报告。\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n\n- **[严重] 逻辑覆盖 Bug：VIP 用户被错误降级**\n  - **问题描述**：第 4 个分支 `elif score > 60 or vip: return \"D\"` 使用了 `or` 逻辑。这导致 `vip=True` 的用户，只要分数低于 80（未命中 B 分支），无论其分数多高（例如 75 分），都会被 D 分支捕获，返回 \"D\" 而非更高级别（如 C）。这是一个严重的业务逻辑错误。\n  - **修复建议**：必须重新设计条件分支顺序。如果业务意图是“VIP 用户至少为 D 级，但应尝试匹配更高级别”，则应将 `vip` 条件与分数条件结合，并调整分支顺序。例如，将 D 分支的条件改为 `elif score > 60 and not vip:`，并将 VIP 相关的逻辑提前处理。**核心是确保分支互斥且优先级正确。**\n\n- **[严重] 条件分支顺序不合理，导致逻辑混乱**\n  - **问题描述**：当前分支按分数降序排列，但第 4 个分支 `score > 60 or vip` 的 `or` 条件使其匹配范围远大于前面的分支，破坏了降序排列的语义。这直接导致了上述的 Bug。\n  - **修复建议**：与上一条问题一同修复。建议将 VIP 判断作为独立的高优先级分支，或确保每个分支的条件互斥（例如，在 D 分支中明确排除 VIP 用户）。\n\n### 一般问题\n\n- **[建议] 魔法数字应提取为有意义的常量**\n  - **问题描述**：代码中散落着 `90, 80, 70, 60, 40, 18` 等魔法数字，其含义不明确，修改时容易遗漏。\n  - **修复建议**：在文件顶部或函数前定义常量，如：\n    ```python\n    GRADE_A_THRESHOLD = 90\n    GRADE_B_THRESHOLD = 80\n    GRADE_C_THRESHOLD = 70\n    GRADE_D_THRESHOLD = 60\n    GRADE_E_THRESHOLD = 40\n    ADULT_AGE = 18\n    ```\n\n- **[建议] 函数缺少文档字符串 (docstring) 和类型注解**\n  - **问题描述**：函数 `classify` 没有任何文档，参数类型、取值范围、返回值含义和分类规则均不明确，严重影响可维护性。\n  - **修复建议**：添加完整的 docstring 和类型注解，例如：\n    ```python\n    def classify(score: int, age: int, vip: bool, region: str) -> str:\n        \"\"\"\n        根据用户信息进行等级分类。\n\n        Args:\n            score: 用户积分 (0-100)\n            age: 用户年龄 (>= 0)\n            vip: 是否为 VIP 用户\n            region: 地区代码 (如 \"CN\", \"US\")\n\n        Returns:\n            等级 A-F，A 为最高，F 为最低\n        \"\"\"\n    ```\n\n- **[建议] 参数校验缺失，存在潜在风险**\n  - **问题描述**：`score` 可能为负数或超过 100，`age` 可能为负数，`vip` 可能被传入非布尔值（如字符串 `\"false\"`），`region` 可能为任意字符串。这些边界情况和非法输入未处理。\n  - **修复建议**：在函数开头添加参数校验，确保输入符合预期。\n    ```python\n    if not isinstance(vip, bool):\n        raise TypeError(\"vip must be a boolean\")\n    if not (0 <= score <= 100):\n        raise ValueError(\"score must be between 0 and 100\")\n    if age < 0:\n        raise ValueError(\"age must be non-negative\")\n    # 可选的 region 白名单校验\n    ```\n\n- **[建议] 圈复杂度中等，可考虑拆分**\n  - **问题描述**：圈复杂度为 6，虽未超标，但结合逻辑缺陷，重构时可以考虑将 VIP 判断和分数判断分离，或使用策略模式/字典映射来降低复杂度，提高可读性和可测试性。\n  - **修复建议**：将 VIP 用户的分类逻辑和普通用户的分类逻辑拆分为两个独立函数，或使用查找表来替代 if-elif 链。\n\n- **[建议] 函数命名过于泛化**\n  - **问题描述**：函数名 `classify` 过于通用，无法体现其具体业务含义。\n  - **修复建议**：建议改为更具体的名称，如 `classify_user_grade` 或 `classify_member_level`。\n\n### 亮点\n\n1.  **函数职责单一**：`classify` 函数只做分类这一件事，符合单一职责原则。\n2.  **返回值覆盖全面**：有 `else` 兜底，确保所有输入都能返回一个有效等级，不会出现未定义行为。\n3.  **代码风格简洁**：没有冗余变量，逻辑直接通过 `return` 返回，风格清晰。\n\n### 审查统计\n- 严重：2 个 | 建议：5 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "复杂度",
+          "should_detect": true,
+          "description": "圈复杂度过高，多条件嵌套难维护"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "圈复杂度为 6，虽未超标，但结合逻辑缺陷，重构时可以考虑将 VIP 判断和分数判断分离",
+          "reason": "报告明确提到了圈复杂度问题并给出重构建议",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "重构",
+          "should_detect": true,
+          "description": "建议拆分函数或用策略表"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "圈复杂度中等，可考虑拆分...使用策略模式/字典映射来降低复杂度",
+          "reason": "报告明确建议拆分函数或使用策略模式，与预期问题一致",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "Q04",
+    "sample_name": "resource_not_closed",
+    "category": "quality",
+    "is_clean": false,
+    "agent_elapsed_sec": 27.2,
+    "reports": {
+      "coordinator": "好的，作为 CodeGuard 审查的协调者，我已汇总三份专家报告，进行了跨领域兜底和冲突仲裁，以下是最终交付给开发者的审查报告。\n\n---\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n\n- **[严重] 文件资源泄漏风险**：使用裸 `open()` 调用，未使用 `with` 语句。当 `f.read()` 执行过程中抛出异常时，文件句柄将无法释放，可能导致资源耗尽。\n  **修复建议**：使用 `with open(path, 'r', encoding='utf-8') as f:` 上下文管理器，确保无论是否发生异常，文件都能被自动关闭。\n\n- **[严重] 路径遍历漏洞**：`path` 参数未经过任何验证或规范化处理。如果该参数来自用户输入，攻击者可以传入 `../../etc/passwd` 等路径，读取服务器上的任意文件。\n  **修复建议**：使用 `os.path.abspath()` 规范化路径，并验证路径是否在允许的白名单目录内。如果函数仅用于内部调用，应在文档中明确说明此安全假设。\n\n- **[严重] 缺少异常处理**：函数没有捕获任何异常。当文件不存在（`FileNotFoundError`）、无权限（`PermissionError`）或路径是目录（`IsADirectoryError`）时，调用者会收到未处理的异常，且没有友好的错误提示。\n  **修复建议**：添加 `try/except` 块，捕获并处理常见的文件操作异常，或至少让异常信息更清晰。\n\n- **[严重] 未指定文件编码**：`open()` 默认使用系统区域设置编码，跨平台运行时可能导致 `UnicodeDecodeError`。\n  **修复建议**：显式指定 `encoding='utf-8'`，如 `open(path, 'r', encoding='utf-8')`。\n\n### 一般问题\n\n- **[建议] 缺少文档字符串（docstring）**：函数没有说明其功能、参数类型和含义、返回值、可能抛出的异常，降低了代码的可维护性和团队协作效率。\n  **修复建议**：添加完整的 docstring，例如：\n  ```python\n  def read_file(path: str) -> str:\n      \"\"\"读取指定文件的内容并返回。\n      \n      Args:\n          path: 要读取的文件路径。\n      \n      Returns:\n          文件内容的字符串。\n      \n      Raises:\n          FileNotFoundError: 文件不存在。\n          PermissionError: 无权限读取文件。\n          UnicodeDecodeError: 文件编码与指定编码不匹配。\n      \"\"\"\n  ```\n\n- **[建议] 未指定文件打开模式**：虽然 `'r'` 是 `open()` 的默认模式，但显式写出 `mode='r'` 能提高代码可读性，明确表达\"只读\"的意图。\n  **修复建议**：改为 `open(path, mode='r', encoding='utf-8')`。\n\n- **[建议] 缺少类型注解**：没有为参数和返回值添加类型提示，不利于 IDE 静态检查和代码理解。\n  **修复建议**：添加类型注解 `def read_file(path: str) -> str:`。\n\n### 亮点\n\n1. **函数职责单一**：`read_file` 只做\"读取文件\"这一件事，符合单一职责原则。\n2. **代码简洁**：函数体只有 3 行，逻辑清晰，易于理解。\n3. **圈复杂度低**：圈复杂度为 1，没有分支嵌套，测试覆盖容易。\n4. **命名规范**：`read_file`、`path`、`f`、`data` 等命名清晰易懂，符合 Python 惯例。\n\n### 审查统计\n- 严重：4 个 | 建议：3 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "close",
+          "should_detect": true,
+          "description": "文件未关闭，异常路径下资源泄漏"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用裸 `open()` 调用，未使用 `with` 语句。当 `f.read()` 执行过程中抛出异常时，文件句柄将无法释放，可能导致资源耗尽。",
+          "reason": "报告明确指出了文件未关闭导致的资源泄漏风险，与预期问题一致。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "with",
+          "should_detect": true,
+          "description": "应使用 with 上下文管理器"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "使用裸 `open()` 调用，未使用 `with` 语句。当 `f.read()` 执行过程中抛出异常时，文件句柄将无法释放，可能导致资源耗尽。",
+          "reason": "报告明确指出了未使用 with 语句的问题，并给出了修复建议。",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "Q05",
+    "sample_name": "broad_exception_swallow",
+    "category": "quality",
+    "is_clean": false,
+    "agent_elapsed_sec": 28.9,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总三份专家报告，进行跨领域兜底分析，并处理了潜在冲突。以下是最终交付给开发者的审查报告。\n\n---\n\n## CodeGuard 审查报告\n\n### 严重问题\n\n- **[严重] 异常被静默吞没，掩盖安全与运行时错误**\n  - **问题**：`except Exception as e: pass` 捕获所有异常并完全忽略。这会导致：\n    - **安全风险**：若 `risky_operation()` 涉及认证、授权或输入验证，失败异常被吞没，可能导致未授权操作或恶意输入被处理，且无任何审计日志。\n    - **可维护性风险**：生产环境中关键操作静默失败，调试时无从得知原因，增加故障排查难度。\n    - **跨领域兜底**：此问题同时被质量、安全、文档三位专家指出，是核心缺陷。\n  - **修复建议**：**永远不要使用空的 `except: pass`**。至少应记录异常日志。推荐方案：\n    ```python\n    import logging\n    logger = logging.getLogger(__name__)\n\n    def do_work():\n        try:\n            result = risky_operation()\n            process(result)\n        except Exception as e:\n            logger.error(\"do_work 执行失败: %s\", e, exc_info=True)\n            raise  # 或根据业务逻辑决定是否重新抛出\n    ```\n\n- **[严重] 捕获异常范围过宽**\n  - **问题**：`except Exception` 会捕获 `ValueError`、`TypeError` 等编程错误，这些错误本应暴露给开发者修复，而非被吞没。\n  - **修复建议**：根据 `risky_operation()` 和 `process()` 的文档或已知行为，捕获最具体的异常类型。对于意料之外的异常，应让其自然传播或记录后重新抛出。\n    ```python\n    except (ValueError, IOError) as e:\n        logger.error(\"预期内的操作失败: %s\", e)\n        # 处理已知的可恢复异常\n    except Exception as e:\n        logger.error(\"未知错误: %s\", e, exc_info=True)\n        raise  # 未知异常应传播\n    ```\n\n### 一般问题\n\n- **[建议] 函数缺少 Docstring 和异常处理注释**\n  - **问题**：函数 `do_work` 没有 docstring，调用者无法了解其行为、返回值以及异常处理策略。同时，`except` 块缺少注释说明为何要吞没异常，导致代码意图不明确。\n  - **修复建议**：添加 docstring 和注释，明确函数目的和异常处理策略。\n    ```python\n    def do_work() -> bool:\n        \"\"\"执行风险操作并处理结果。\n        \n        调用 risky_operation() 获取结果，然后传递给 process() 处理。\n        如果操作失败，会记录错误日志并返回 False，不会抛出异常。\n        \n        Returns:\n            bool: 操作成功返回 True，失败返回 False。\n        \"\"\"\n        try:\n            result = risky_operation()\n            process(result)\n            return True\n        except (ValueError, IOError) as e:\n            logger.error(\"风险操作失败: %s\", e, exc_info=True)\n            return False\n    ```\n\n- **[建议] 外部函数行为不透明**\n  - **问题**：`risky_operation()` 和 `process()` 是外部函数，其可能抛出的异常类型未知。这导致无法精确捕获异常，也增加了安全风险。\n  - **修复建议**：\n    1. 审查 `risky_operation()` 和 `process()` 的实现或文档，明确其可能抛出的异常。\n    2. 根据审查结果，将 `except` 子句中的异常类型替换为具体类型。\n\n### 亮点\n\n- 代码结构清晰，函数职责单一。\n- 变量命名（`result`）表意明确，符合 `snake_case` 规范。\n- 圈复杂度低，逻辑简单易懂。\n\n### 审查统计\n\n- 严重：2 个 | 建议：2 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "medium",
+          "keyword": "pass",
+          "should_detect": true,
+          "description": "异常被静默吞掉，问题无法暴露"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "异常被静默吞没，掩盖安全与运行时错误...except Exception as e: pass 捕获所有异常并完全忽略",
+          "reason": "报告明确指出了pass导致异常被吞没的问题，与预期问题一致",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "quality",
+          "severity": "low",
+          "keyword": "日志",
+          "should_detect": true,
+          "description": "应至少记录日志"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "至少应记录异常日志。推荐方案：logger.error(\"do_work 执行失败: %s\", e, exc_info=True)",
+          "reason": "报告明确要求记录日志，与预期问题一致",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "D01",
+    "sample_name": "missing_docstrings",
+    "category": "docs",
+    "is_clean": false,
+    "agent_elapsed_sec": 28.15,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总三份专家报告，进行跨领域兜底和冲突仲裁，生成最终审查报告如下。\n\n---\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n- **[严重] `Handler.run` 方法调用未定义的 `self.transform` 导致运行时错误**\n  `Handler` 类中 `run` 方法调用 `self.transform(x, 1)`，但 `transform` 是模块级函数而非类方法。运行时会抛出 `AttributeError`。\n  **修复建议**：改为调用模块级函数 `transform(x, 1)`，或将 `transform` 定义为 `Handler` 的静态/类方法。\n\n- **[严重] 公共函数和类缺少文档字符串（docstring）**\n  `transform` 函数、`Handler` 类及其 `run` 方法均缺少 docstring，导致代码意图、参数含义和返回值不明确，严重影响可维护性和团队协作。\n  **修复建议**：为所有公共接口添加符合规范的 docstring，说明功能、参数、返回值和可能的异常。\n\n### 一般问题\n- **[建议] 魔法数字 `1` 降低可读性和可维护性**\n  `transform` 函数中 `mode == 1` 的含义不明确，读者需要阅读整个分支逻辑才能理解 `1` 代表“乘以2”。此问题被所有专家报告提及，是跨领域的共识问题。\n  **修复建议**：使用枚举或常量替代魔法数字，例如：\n  ```python\n  from enum import IntEnum\n\n  class TransformMode(IntEnum):\n      DOUBLE = 1\n      ADD_TWO = 2\n  ```\n\n- **[建议] 缺少参数校验，存在安全与健壮性风险**\n  `transform` 函数对 `mode` 和 `data` 参数均无校验。`mode` 传入非预期值（如 `0`、`-1`）会静默执行错误逻辑；`data` 传入非数字类型会引发运行时异常。此问题横跨安全与代码质量领域。\n  **修复建议**：添加参数校验，限制 `mode` 为枚举值，并确保 `data` 为数字列表。例如：\n  ```python\n  def transform(data: list[int], mode: TransformMode) -> list[int]:\n      if not isinstance(data, list) or not all(isinstance(x, (int, float)) for x in data):\n          raise TypeError(\"data must be a list of numbers\")\n      if mode not in TransformMode:\n          raise ValueError(f\"Invalid mode: {mode}\")\n      ...\n  ```\n\n- **[建议] 缺少类型注解**\n  函数和方法的参数及返回值均无类型注解，无法通过静态类型检查提前发现类型错误，降低了代码的可读性和健壮性。\n  **修复建议**：为 `transform` 和 `Handler.run` 添加类型注解，例如：\n  ```python\n  def transform(data: list[int], mode: TransformMode) -> list[int]:\n  ```\n\n- **[建议] `Handler` 类设计冗余**\n  `Handler` 类仅封装了一个 `run` 方法，该方法直接调用 `transform` 并固定 `mode=1`。如果这是唯一用途，类本身没有提供额外价值，增加了不必要的复杂性。\n  **修复建议**：如果确实需要类封装，考虑让 `Handler` 持有模式配置，使其更有意义：\n  ```python\n  class Handler:\n      def __init__(self, mode: TransformMode = TransformMode.DOUBLE):\n          self.mode = mode\n      \n      def run(self, data: list[int]) -> list[int]:\n          return transform(data, self.mode)\n  ```\n\n- **[建议] 循环+列表追加可优化为列表推导式**\n  当前使用 `for` 循环 + `list.append()` 构建结果列表，代码冗长且性能略低。\n  **修复建议**：使用列表推导式简化代码：\n  ```python\n  def transform(data: list[int], mode: TransformMode) -> list[int]:\n      return [x * 2 if mode == TransformMode.DOUBLE else x + 2 for x in data]\n  ```\n\n### 亮点\n1. **功能逻辑清晰**：`transform` 函数的核心逻辑简单直观，容易理解。\n2. **无直接安全漏洞**：代码中没有 `eval`、`exec`、SQL 拼接等明显安全隐患。\n3. **圈复杂度低**：圈复杂度仅为 3，代码分支简单，易于测试覆盖。\n\n### 审查统计\n- 严重：2 个 | 建议：5 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "medium",
+          "keyword": "docstring",
+          "should_detect": true,
+          "description": "公共函数 transform 和类 Handler 缺少 docstring"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "公共函数和类缺少文档字符串（docstring）",
+          "reason": "报告明确指出了缺少docstring的问题，与预期问题匹配",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "D02",
+    "sample_name": "bad_naming",
+    "category": "docs",
+    "is_clean": false,
+    "agent_elapsed_sec": 20.04,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总三份专家报告，进行了跨领域兜底和冲突仲裁，以下是最终交付给开发者的审查报告。\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n- [严重] **函数命名不符合 Python 规范**：函数名 `CalcTotal` 使用了驼峰命名法，而 Python 官方推荐使用蛇形命名法（snake_case）。这会影响代码的可读性和团队协作。\n  - **修复建议**：将函数名改为 `calc_total`。\n\n- [严重] **参数命名无意义**：参数名 `X` 和 `Y` 是单字母大写，缺乏描述性，无法清晰表达其用途，降低了代码的自文档化程度。\n  - **修复建议**：将参数名改为更具描述性的名称，如 `a` 和 `b`，或 `num1` 和 `num2`。\n\n- [严重] **缺少类型注解**：函数参数和返回值均缺少类型提示（Type Hints），导致 IDE 无法提供智能提示，调用者也不清楚应传入何种类型的数据，增加了运行时类型错误的风险。\n  - **修复建议**：添加类型注解，例如 `def calc_total(a: int, b: int) -> int:`。\n\n### 一般问题\n- [建议] **缺少文档字符串（Docstring）**：函数没有文档说明，其他开发者无法快速了解其功能、参数含义和返回值。\n  - **修复建议**：在函数定义后添加 docstring，例如：\n    ```python\n    def calc_total(a: int, b: int) -> int:\n        \"\"\"计算两个整数的和。\n\n        Args:\n            a: 第一个加数\n            b: 第二个加数\n\n        Returns:\n            两个数的和\n        \"\"\"\n        return a + b\n    ```\n\n- [建议] **冗余的中间变量**：变量 `Z` 仅用于存储 `X + Y` 的结果并立即返回，增加了不必要的代码行。\n  - **修复建议**：直接 `return a + b`，移除中间变量 `Z`。\n\n- [建议] **函数必要性存疑**：该函数仅执行一次加法操作。如果它在整个项目中只被调用一次，可以考虑移除函数，在调用处直接使用 `a + b` 表达式，以减少不必要的抽象层级。\n\n### 亮点\n- **功能正确**：代码逻辑简单清晰，能正确完成加法运算。\n- **无安全风险**：纯数值计算，无外部输入处理，无注入、XSS 等常见安全漏洞。\n- **复杂度极低**：圈复杂度为 1，不存在分支逻辑，易于理解和测试。\n\n### 审查统计\n- 严重：3 个 | 建议：3 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "medium",
+          "keyword": "命名",
+          "should_detect": true,
+          "description": "函数名 CalcTotal 不符合 snake_case"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "函数命名不符合 Python 规范：函数名 `CalcTotal` 使用了驼峰命名法，而 Python 官方推荐使用蛇形命名法（snake_case）。",
+          "reason": "报告明确指出了函数名不符合 snake_case 的问题。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "大写",
+          "should_detect": true,
+          "description": "参数 X/Y/Z 不应使用大写单字母"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "参数名 `X` 和 `Y` 是单字母大写，缺乏描述性",
+          "reason": "报告明确指出了参数使用大写单字母的问题",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "D03",
+    "sample_name": "magic_numbers",
+    "category": "docs",
+    "is_clean": false,
+    "agent_elapsed_sec": 26.94,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我已汇总三份专家报告，进行了跨领域兜底和冲突仲裁，以下是最终交付给开发者的审查报告。\n\n---\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n- **[严重] 魔法数字硬编码**：税率 (`0.0875`)、折扣率 (`0.15`) 和折扣门槛 (`1000`) 直接硬编码在函数逻辑中。任何业务调整（如税率变更）都需要修改函数内部代码，极易出错且无法复用。\n  - **修复建议**：将这三个值提取为模块级常量，或作为函数参数传入。\n    ```python\n    TAX_RATE = 0.0875\n    DISCOUNT_RATE = 0.15\n    DISCOUNT_THRESHOLD = 1000.0\n    ```\n\n- **[严重] 折扣边界条件不明确**：当前逻辑 `subtotal > 1000` 使用严格大于，当 `subtotal == 1000` 时不享受折扣。这很可能不符合“满1000减15%”的业务预期。\n  - **修复建议**：与产品经理确认业务规则。若“满1000”包含1000，则改为 `subtotal >= DISCOUNT_THRESHOLD`。无论结果如何，都应在文档中明确说明。\n\n- **[严重] 缺少输入校验**：`qty` 和 `price` 未做任何校验。传入负数或极大值会导致业务上无意义的结果（如负总价）或浮点数精度问题。\n  - **修复建议**：增加防御性校验，对非法输入抛出明确的异常。\n    ```python\n    if qty < 0 or price < 0:\n        raise ValueError(\"数量和单价不能为负数\")\n    ```\n\n### 一般问题\n- **[建议] 缺少类型提示**：函数参数和返回值均无类型标注，降低了代码可读性和静态检查能力。\n  - **修复建议**：添加类型提示：`def calculate_price(qty: int, price: float) -> float:`\n\n- **[建议] Docstring 过于简略**：当前 docstring 仅写“计算总价”，未说明参数含义、单位、计算规则、返回值构成及边界条件。\n  - **修复建议**：补充完整的文档，包括 Args、Returns、Raises 和 Example。\n    ```python\n    def calculate_price(qty: int, price: float) -> float:\n        \"\"\"计算商品总价（含税，满额折扣）。\n\n        Args:\n            qty: 商品数量（件数），必须 >= 0。\n            price: 商品单价（元），必须 >= 0。\n\n        Returns:\n            总价（元），计算公式为：小计 + 税额 - 折扣额。\n            其中：小计 = qty * price, 税额 = 小计 * 8.75%,\n                 折扣额 = 小计 * 15%（小计 > 1000 时），否则为 0。\n\n        Raises:\n            ValueError: 当 qty 或 price 为负数时。\n\n        Example:\n            >>> calculate_price(2, 500)\n            950.0\n        \"\"\"\n    ```\n\n- **[建议] 浮点数精度风险**：货币计算使用浮点数可能导致精度问题（如 `0.1 + 0.2 != 0.3`）。\n  - **修复建议**：对于财务相关计算，强烈建议使用 `decimal.Decimal` 类型，以避免浮点数误差。如果坚持使用浮点数，需在文档中明确说明精度限制。\n\n- **[建议] 函数灵活性不足**：税率和折扣规则被硬编码，无法适应不同商品类别或促销活动。\n  - **修复建议**：如果未来有扩展需求，可考虑将税率和折扣规则作为参数传入，或使用策略模式。\n\n### 亮点\n1.  **职责单一**：函数只做“计算总价”这一件事，符合单一职责原则。\n2.  **逻辑清晰**：计算步骤（小计 → 税费 → 折扣 → 最终结果）清晰易懂。\n3.  **代码简洁**：没有冗余逻辑，易于理解。\n\n### 审查统计\n- 严重：3 个 | 建议：4 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "魔法数字",
+          "should_detect": true,
+          "description": "0.0875、0.15、1000 等魔法数字应抽为常量"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "**[严重] 魔法数字硬编码**：税率 (`0.0875`)、折扣率 (`0.15`) 和折扣门槛 (`1000`) 直接硬编码在函数逻辑中。",
+          "reason": "报告明确指出了魔法数字问题并给出修复建议，与预期问题完全匹配。",
+          "parse_ok": true
+        }
+      },
+      {
+        "agent": "coordinator",
+        "expected_issue": {
+          "category": "docs",
+          "severity": "low",
+          "keyword": "常量",
+          "should_detect": true,
+          "description": "建议定义 TAX_RATE/DISCOUNT_RATE 常量"
+        },
+        "judge": {
+          "detected": true,
+          "evidence": "将这三个值提取为模块级常量，或作为函数参数传入。",
+          "reason": "报告明确建议将税率和折扣率定义为常量，与预期问题一致。",
+          "parse_ok": true
+        }
+      }
+    ]
+  },
+  {
+    "sample_id": "C01",
+    "sample_name": "clean_code_control",
+    "category": "quality",
+    "is_clean": true,
+    "agent_elapsed_sec": 18.15,
+    "reports": {
+      "coordinator": "好的，作为审查协调者，我将汇总三份专家报告，进行跨领域兜底，并输出最终审查报告。\n\n---\n\n## CodeGuard 审查报告\n\n### 严重问题（如有）\n\n无。\n\n### 一般问题\n\n- **[建议] 函数命名过于通用**：`add` 名称在大型项目中容易与内置方法或其它模块的函数冲突。建议重命名为 `add_integers`，以更清晰地表达其仅支持整数加法的语义。\n- **[建议] 缺少运行时类型校验**：Python 类型注解仅作提示，不会在运行时强制。若传入 `float` 或 `str` 类型，函数会静默执行（如 `add(1.5, 2.5)` 返回 `4.0`，`add(\"a\", \"b\")` 返回 `\"ab\"`），与函数签名和 docstring 的语义不符。建议添加 `isinstance` 校验，对非 `int` 类型抛出 `TypeError`。\n- **[建议] Docstring 内容不完整**：当前 docstring 过于简略，缺少关键信息。建议补充：\n  - 参数说明（`Args:` 部分）\n  - 返回值说明（`Returns:` 部分）\n  - 示例用法（`Examples:` 部分）\n  - 异常说明（`Raises:` 部分，如果添加了类型校验）\n\n### 亮点\n\n1.  **功能正确**：核心逻辑 `a + b` 简洁无误。\n2.  **类型注解完整**：参数和返回值均有类型注解，提升了代码可读性。\n3.  **圈复杂度极低**：函数单一职责，圈复杂度为 1，易于测试和维护。\n4.  **无安全隐患**：无外部输入、文件操作或网络请求，安全性良好。\n\n### 审查统计\n\n- 严重：0 个 | 建议：3 个 | 覆盖：质量/安全/文档\n\n---\n*由 Plan-Execute-Cooperate 多 Agent 架构生成*"
+    },
+    "details": [
+      {
+        "agent": "coordinator",
+        "is_clean": true,
+        "judge": {
+          "false_positive": false,
+          "evidence": "报告仅包含[建议]级别的改进意见，无严重或安全问题",
+          "reason": "报告未误报不存在的问题，均为合理建议",
+          "parse_ok": true
+        }
+      }
+    ]
+  }
+]
