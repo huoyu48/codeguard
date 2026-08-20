@@ -95,30 +95,63 @@ def parse_markdown_report(markdown: str) -> StructuredReviewReport:
 
 
 def render_markdown_report(report: StructuredReviewReport) -> str:
-    """把结构化报告渲染成 GitHub PR 评论可读的 Markdown。"""
+    """渲染为短报告：必须修改、可优化、已核查、待确认。"""
     issues = dedupe_and_sort_issues(report.issues)
-    severe = [i for i in issues if i.severity in {"critical", "high"}]
-    normal = [i for i in issues if i.severity not in {"critical", "high"}]
+    severe = [i for i in issues if i.severity in {"critical", "high"} and i.confidence == "verified"][:3]
+    pending = [i for i in issues if i.confidence == "needs_confirmation"][:3]
+    normal = [
+        i for i in issues
+        if i.severity not in {"critical", "high"} and i.confidence == "verified"
+    ][:3]
     coverage = report.coverage or _coverage_from_issues(issues)
 
-    lines = ["## CodeGuard 审查报告", "", "### 审查总结", report.summary.strip(), ""]
-    lines.append("### 严重问题")
+    conclusion = "建议修改后合并" if severe else "可合并"
+    if not severe and (normal or pending):
+        conclusion += "（有可选优化或待确认项）"
+
+    lines = ["## CodeGuard 审查报告", "", "### 审查结论", conclusion, "", "### 必须修改"]
     lines.extend(_render_issue_lines(severe) or ["无"])
     lines.append("")
-    lines.append("### 一般问题")
+    lines.append("### 可优化")
     lines.extend(_render_issue_lines(normal) or ["无"])
     lines.append("")
-    lines.append("### 亮点")
-    lines.extend([f"- {item}" for item in report.highlights] or ["- 未发现特别需要说明的亮点"])
+    lines.append("### 已核查")
+    checked = report.checked or [f"覆盖：{_format_coverage(coverage)}"]
+    lines.extend([f"- {item}" for item in checked[:4]])
     lines.append("")
-    lines.append("### 审查统计")
-    lines.append(
-        f"- 严重：{len(severe)} 个 | 建议：{len(normal)} 个 | 覆盖：{_format_coverage(coverage)}"
-    )
-    lines.append("")
-    lines.append("---")
-    lines.append("*由 Plan-Execute-Cooperate 多 Agent 架构生成*")
+    lines.append("### 待确认")
+    lines.extend(_render_issue_lines(pending) or ["无"])
     return "\n".join(lines)
+
+
+def enforce_evidence_policy(
+    report: StructuredReviewReport,
+    evidence_source: str,
+    *,
+    test_only: bool = False,
+) -> StructuredReviewReport:
+    """防止模型把猜测写成严重问题。
+
+    高严重度必须带有输入中可定位的证据；测试专属改动没有生产代码佐证时，
+    不能据此断言线上实现存在缺陷。
+    """
+    uncertainty_words = ("可能", "推测", "无法确认", "需确认", "疑似", "暗示", "如果", "若")
+    normalized_source = _normalize_for_evidence(evidence_source)
+    normalized_issues: list[ReviewIssue] = []
+    for issue in report.issues:
+        item = issue.model_copy(deep=True)
+        text = " ".join((item.title, item.description, item.fix))
+        evidence_is_direct = bool(item.evidence.strip()) and _normalize_for_evidence(item.evidence) in normalized_source
+        uncertain = any(word in text for word in uncertainty_words)
+        if uncertain or not evidence_is_direct:
+            item.confidence = "needs_confirmation"
+        if item.severity in {"critical", "high"} and (
+            item.confidence != "verified" or not evidence_is_direct or test_only
+        ):
+            item.severity = "medium"
+            item.confidence = "needs_confirmation"
+        normalized_issues.append(item)
+    return report.model_copy(update={"issues": dedupe_and_sort_issues(normalized_issues)})
 
 
 def dedupe_and_sort_issues(issues: list[ReviewIssue]) -> list[ReviewIssue]:
@@ -160,10 +193,8 @@ def _render_issue_lines(issues: list[ReviewIssue]) -> list[str]:
         suffix = "；".join(suffix_parts)
         if suffix:
             detail = f"{detail}；{suffix}"
-        lines.append(
-            f"- [{SEVERITY_LABEL[issue.severity]}] "
-            f"[{CATEGORY_LABEL[issue.category]}] {issue.title}{location}：{detail}"
-        )
+        prefix = "[待确认] " if issue.confidence == "needs_confirmation" else ""
+        lines.append(f"- {prefix}[{CATEGORY_LABEL[issue.category]}] {issue.title}{location}：{detail}")
     return lines
 
 
@@ -233,3 +264,7 @@ def _first_sentence(markdown: str) -> str:
     if not text:
         return ""
     return text[:200]
+
+
+def _normalize_for_evidence(value: str) -> str:
+    return re.sub(r"\s+", "", value).strip()

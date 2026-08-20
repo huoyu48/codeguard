@@ -18,6 +18,7 @@ class ReviewRequest(BaseModel):
     repo_name: str
     pr_number: int
     diff_content: str
+    source_context: str = ""
     language: str = "python"
 
 
@@ -33,6 +34,7 @@ class ReviewResult(BaseModel):
 
 Severity = Literal["critical", "high", "medium", "low", "info"]
 IssueCategory = Literal["security", "quality", "docs", "other"]
+IssueConfidence = Literal["verified", "needs_confirmation"]
 
 
 class ReviewIssue(BaseModel):
@@ -46,6 +48,7 @@ class ReviewIssue(BaseModel):
     line: int | None = Field(default=None, ge=1)
     evidence: str = ""
     fix: str = ""
+    confidence: IssueConfidence = "needs_confirmation"
 
 
 class StructuredReviewReport(BaseModel):
@@ -55,3 +58,4 @@ class StructuredReviewReport(BaseModel):
     issues: list[ReviewIssue] = Field(default_factory=list)
     highlights: list[str] = Field(default_factory=list)
     coverage: list[IssueCategory] = Field(default_factory=list)
+    checked: list[str] = Field(default_factory=list)

@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-chat"
+    review_max_tokens: int = 900
 
     # GitHub
     github_webhook_secret: str = ""

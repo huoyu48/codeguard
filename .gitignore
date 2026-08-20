@@ -12,6 +12,7 @@ chroma_data/
 node_modules/
 .pytest_cache/
 .mypy_cache/
+.codeguard/
 
 # WorkBuddy / CodeBuddy 工作区（含记忆、技能，不应入库）
 .workbuddy/

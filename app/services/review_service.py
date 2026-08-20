@@ -27,11 +27,11 @@ class ReviewService:
         if relevant_standards:
             context = "参考以下团队编码规范：\n" + "\n---\n".join(relevant_standards)
 
-        # 3. 运行 Plan-Execute-Cooperate 协作流水线
-        #    Planner 规划 → 三专家 ReAct 并行 → Coordinator 汇总兜底
+        # 3. 按 diff 风险路由：小改动单审查器，大/敏感改动才使用协作流水线。
         comment_body = run_collaboration_review(
             diff_content=request.diff_content,
             context=context,
+            source_context=request.source_context,
         )
 
         # 4. 更新该 PR 唯一的 CodeGuard 评论。任务重试不会刷出重复评论。

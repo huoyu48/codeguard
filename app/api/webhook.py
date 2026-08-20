@@ -11,8 +11,14 @@ delivery_store = ReviewIdempotencyStore()
 async def receive_webhook(
     body: bytes = Depends(verify_webhook_signature),
     x_github_delivery: str | None = Header(default=None),
+    x_github_event: str | None = Header(default=None),
 ):
     """接收 GitHub Webhook 请求，并将其发送到 Celery 任务队列进行处理"""
+    # GitHub 新建 Webhook 时会先发送 ping；该事件没有 PR 的 action 字段，
+    # 验签通过后只需确认接收，不能继续按 PR 载荷解析。
+    if x_github_event == "ping":
+        return {"message": "Webhook ping received"}
+
     import json
     payload = WebhookPayload(**json.loads(body))
 

@@ -17,6 +17,9 @@ from app.agent.security_scanner import check_injection_risks
 from app.agent.doc_reviewer import check_docstrings, check_naming_conventions
 from app.agent.planner import make_plan
 from app.agent.coordinator import coordinate
+from app.agent.direct_reviewer import review_directly
+from app.agent.reporting import enforce_evidence_policy, render_markdown_report
+from app.agent.routing import choose_review_route
 from app.config import get_settings
 
 settings = get_settings()
@@ -72,21 +75,24 @@ def build_react_agent(llm, tools: list, system_prompt: str, max_iterations: int 
 
 _code_llm = ChatOpenAI(
     model=settings.deepseek_model, temperature=0.2,
+    max_tokens=settings.review_max_tokens,
     openai_api_key=settings.deepseek_api_key,  # type: ignore
     openai_api_base=settings.deepseek_base_url,  # type: ignore
 )
 _security_llm = ChatOpenAI(
     model=settings.deepseek_model, temperature=0.1,
+    max_tokens=settings.review_max_tokens,
     openai_api_key=settings.deepseek_api_key,  # type: ignore
     openai_api_base=settings.deepseek_base_url,  # type: ignore
 )
 _docs_llm = ChatOpenAI(
     model=settings.deepseek_model, temperature=0.2,
+    max_tokens=settings.review_max_tokens,
     openai_api_key=settings.deepseek_api_key,  # type: ignore
     openai_api_base=settings.deepseek_base_url,  # type: ignore
 )
 
-CODE_PROMPT = """你是一个资深 Python 代码审查专家。你的任务是审查代码变更（diff），找出其中的问题并给出改进建议。
+CODE_PROMPT = """你是一个资深代码审查专家。你的任务是审查代码变更（diff），找出其中有直接证据的问题并给出改进建议。
 
 你可以调用工具来分析代码。请先调用工具获取客观数据，再基于数据给出判断。
 
@@ -95,6 +101,8 @@ CODE_PROMPT = """你是一个资深 Python 代码审查专家。你的任务是�
 2. 潜在的 Bug 和逻辑错误
 3. 性能问题
 4. 是否遵循 Python 最佳实践
+
+严格要求：不要根据测试断言或未展示代码推测生产逻辑；不确定的结论写“待确认”，不能作为严重问题。
 
 报告格式：
 ## 审查总结
@@ -117,7 +125,7 @@ SECURITY_PROMPT = """你是一个应用安全专家。你的任务是审查代�
 4. 不安全的依赖使用
 5. 反序列化风险
 
-对每个发现标注风险等级：高/中/低，并给出修复建议。"""
+只有可从 diff 或工具结果直接验证的漏洞才能标为高风险；不确定的风险需明确标“待确认”。"""
 
 DOCS_PROMPT = """你是一个代码文档和可读性专家。你的任务是审查代码的文档质量和可读性。
 
@@ -130,7 +138,7 @@ DOCS_PROMPT = """你是一个代码文档和可读性专家。你的任务是审
 4. 代码整体可读性
 5. 魔法数字是否应抽为常量
 
-给出具体改进建议，附上行号。"""
+只输出对本次改动有直接影响的建议，最多 3 条；不要泛化地要求国际化、抽常量或补注释。"""
 
 # 三个专家各自的 ReAct Agent（工具集不同）
 _code_agent = build_react_agent(_code_llm, [analyze_code_structure, calculate_complexity, scan_security_issues], CODE_PROMPT)
@@ -178,6 +186,7 @@ def review_docs_react(diff_content: str, plan: str = "") -> str:
 class CollaborationState(TypedDict):
     diff_content: str
     context: str  # RAG 检索的团队规范
+    source_context: str  # 与测试变更关联的生产代码
     plan: str
     code_report: str
     security_report: str
@@ -217,10 +226,9 @@ def coordinator_node(state: CollaborationState):
         security_report=state["security_report"],
         doc_report=state["doc_report"],
         plan=state.get("plan", ""),
+        context=state.get("context", ""),
+        source_context=state.get("source_context", ""),
     )
-    # 注入 RAG 规范上下文
-    if state.get("context"):
-        final = final + f"\n\n### 参考规范\n{state['context']}"
     return {"final_report": final}
 
 
@@ -262,24 +270,45 @@ def get_collaboration_pipeline():
     return _collaboration_pipeline
 
 
-def run_collaboration_review(diff_content: str, context: str = "") -> str:
-    """运行完整协作流水线，返回最终审查报告。
+def run_collaboration_review(diff_content: str, context: str = "", source_context: str = "") -> str:
+    """按风险路由审查：小改动单次审查，大/敏感改动再进入多 Agent。
 
     Args:
         diff_content: 代码变更
         context: RAG 检索的团队规范（可选）
+        source_context: 测试改动关联的生产代码（可选）
 
     Returns:
         最终审查报告文本
     """
+    route = choose_review_route(diff_content)
+    evidence_source = f"{diff_content}\n{source_context}"
+    if route.mode != "full":
+        report = review_directly(
+            diff_content=diff_content,
+            route=route,
+            context=context,
+            source_context=source_context,
+        )
+        report = enforce_evidence_policy(
+            report,
+            evidence_source,
+            test_only=route.mode == "test",
+        )
+        return render_markdown_report(report)
+
     pipeline = get_collaboration_pipeline()
     result = pipeline.invoke({
         "diff_content": diff_content,
         "context": context,
+        "source_context": source_context,
         "plan": "",
         "code_report": "",
         "security_report": "",
         "doc_report": "",
         "final_report": "",
     })
+    # 完整模式的 Coordinator 也接受同一份规范和相关源码，但不能把无证据的结论升为严重。
+    # 由于 LangGraph State 兼容旧结构，这里对最终 Markdown 无法逐项二次结构化，
+    # 因此完整模式只用于大范围/敏感改动，专家提示词已强制证据优先。
     return result["final_report"]

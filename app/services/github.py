@@ -20,6 +20,22 @@ class GitHubService:
         resp = await self.client.get(f"{self.BASE_URL}/repos/{owner}/{repo}/pulls/{pr_number}", headers={"Accept": "application/vnd.github.v3.diff"})
         resp.raise_for_status()
         return resp.text
+
+    async def get_pull_request(self, owner: str, repo: str, pr_number: int) -> dict:
+        """获取 PR 元数据，用 head SHA 读取与本次变更一致的源码。"""
+        resp = await self.client.get(f"{self.BASE_URL}/repos/{owner}/{repo}/pulls/{pr_number}")
+        resp.raise_for_status()
+        return resp.json()
+
+    async def get_file_content(self, owner: str, repo: str, path: str, ref: str) -> str:
+        """读取仓库文本文件；调用方负责限制数量和大小，避免膨胀审查上下文。"""
+        resp = await self.client.get(
+            f"{self.BASE_URL}/repos/{owner}/{repo}/contents/{path}",
+            params={"ref": ref},
+            headers={"Accept": "application/vnd.github.raw+json"},
+        )
+        resp.raise_for_status()
+        return resp.text
     async def post_review_comment(self,owner: str, repo: str, pr_number: int, body: str)-> dict:
         resp = await self.client.post(
             f"{self.BASE_URL}/repos/{owner}/{repo}/issues/{pr_number}/comments",

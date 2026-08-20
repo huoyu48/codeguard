@@ -66,7 +66,26 @@ GitHub Webhook ──► CodeGuard API ──► Celery 任务队列
 2. FastAPI 接收事件并通过 `X-Hub-Signature-256` 做 HMAC 校验，拒绝伪造请求。
 3. Celery 将审查任务异步投递给 Worker，失败时按 10s → 20s → 40s 指数退避重试。
 4. Worker 拉取 PR diff，并检索团队编码规范作为 RAG 上下文。
-5. 多 Agent Pipeline 生成结构化问题列表，再渲染为 Markdown 评论回写到 PR。
+5. 根据 diff 风险路由审查器，生成结构化问题列表，再渲染为 Markdown 评论回写到 PR。
+
+## 自适应审查与报告规则
+
+CodeGuard 不再对每个 PR 固定运行 Planner、三个专家和 Coordinator。它会先根据变更文件和行数选择审查深度：
+
+| PR 类型 | 审查方式 | 目的 |
+|---|---|---|
+| 文档或小范围普通代码改动 | 单次结构化审查 | 控制 token，避免小改动生成长报告 |
+| 仅测试改动 | 单次审查 + 关联生产代码 | 先核对真实业务规则，避免只看断言就猜测线上逻辑 |
+| 支付、退款、鉴权、SQL、数据访问等敏感改动 | 代码质量 + 安全审查 | 对高风险路径增加安全关注 |
+| 大范围或复杂敏感改动 | 完整多 Agent 协作 | 保留 Planner、专家分工与汇总能力 |
+
+审查评论统一采用短格式：`必须修改`、`可优化`、`已核查`、`待确认`。只有能从 diff 或关联源码直接定位的安全、数据正确性或运行故障，才会进入“必须修改”；模型无法证实的推断会降级为“待确认”，且最多保留 3 条建议。
+
+可通过 `.env` 调整单次报告长度：
+
+```bash
+REVIEW_MAX_TOKENS=900
+```
 
 **真实效果演示**：[PR #1](https://github.com/huoyu48/codeguard/pull/1) · [PR #2](https://github.com/huoyu48/codeguard/pull/2)
 
@@ -242,6 +261,24 @@ celery -A app.tasks.celery_app worker --loglevel=info
 ```bash
 docker-compose up --build
 ```
+
+### 本机一键接入 Trademall PR 审查（无需购买域名）
+
+临时 Cloudflare Tunnel 每次重启都会生成新地址。项目提供启动脚本，会依次启动
+CodeGuard、读取本次 Tunnel 地址，并通过 GitHub API 自动创建或更新 **CodeGuard 自己管理的**
+Webhook。因此不需要每次手动进入 GitHub 粘贴 Payload URL。
+
+前提：`.env` 已配置 `GITHUB_TOKEN`、`GITHUB_WEBHOOK_SECRET`；Token 需要目标仓库的
+Webhook 读写权限。默认目标仓库是 `huoyu48/Trademall-`，也可在 `.env` 设置
+`CODEGUARD_TARGET_REPO=owner/repository`。
+
+```bash
+bash scripts/start_pr_review.sh
+```
+
+首次运行时，脚本会创建 Webhook；之后会根据 `.codeguard/webhook.json` 保存的 Hook ID
+精准更新同一个 Webhook。`.codeguard/` 已被 Git 忽略，不含 GitHub Token 或 Webhook Secret。
+电脑关机、休眠或服务停止期间无法接收事件；重新执行上面的启动命令即可恢复。
 
 ## 项目结构
 
